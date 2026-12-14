@@ -21,6 +21,8 @@ try {
   const switchTo = (index) =>
     page.getByLabel("Участник").selectOption({ index });
   await button("Исполнить").waitFor();
+  const timer = page.getByRole("timer");
+  assert.match(await timer.innerText(), /\d+:\d\d:\d\d/);
   const achievements = page.getByRole("region", { name: "Достижения" });
   const progress = async (n) =>
     achievements.getByText(n + " / 4", { exact: true }).waitFor();
@@ -45,6 +47,11 @@ try {
   assert(await button("Исполнить").isDisabled());
   await switchTo(1);
   await progress(0);
+  const notices = page.locator(".notices");
+  await notices.locator("summary").click();
+  await notices.getByRole("button", { name: /Нужна ваша подпись/ }).click();
+  await page.getByText("Шаг 2 из 2").waitFor();
+  await button("Заявки").click();
   await inbox.click();
   await button("Подписать").waitFor();
   await button("Заявки").click();
@@ -110,9 +117,23 @@ try {
   await button("Обзор").click();
   await button("История заявки №1 →").click();
   await page.getByText(/Отзыв подписи №1/).waitFor();
+  const replay = page.getByRole("region", { name: "Ход голосования" });
+  await replay.getByText("Шаг 6 из 6").waitFor();
+  await button("← Назад").click();
+  await button("← Назад").click();
+  await replay.getByText(/Подпись отозвана/).waitFor();
+  assert.equal(await replay.locator("code").count(), 1);
+  await button("Далее →").click();
+  assert.equal(await replay.locator("code").count(), 2);
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
   const query = page.getByLabel("Поиск по истории");
   assert.equal(await query.inputValue(), "№1");
   await page.getByLabel("Событие", { exact: true }).selectOption("Executed");
+  assert.equal(await replay.count(), 0);
   await query.fill("АФИШИ");
   await page.getByText("Событий — 1", { exact: true }).waitFor();
   await query.fill("№12");
@@ -203,6 +224,17 @@ try {
   await progress(0);
   await page.getByLabel("Казна", { exact: true }).selectOption({ index: 0 });
   await progress(2);
+  const print = page.locator(".request").filter({ hasText: "Печать" });
+  await page.clock.setFixedTime(new Date(Date.now() + 23.5 * 3600000));
+  await print.locator(".countdown.urgent").waitFor();
+  await notices.locator("summary").click();
+  await notices
+    .getByRole("button", { name: /не больше часа.*Печать/ })
+    .waitFor();
+  await page.clock.setFixedTime(new Date(Date.now() + 25 * 3600000));
+  await print.getByText("Просрочена", { exact: true }).waitFor();
+  assert.equal(await print.getByRole("timer").count(), 0);
+  assert.equal(await button("Исполнить").count(), 0);
   console.log("Demo passed");
 } finally {
   await browser.close();

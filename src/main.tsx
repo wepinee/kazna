@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import Spending from "./Spending";
 import Analytics from "./Analytics";
 import Plan from "./Plan";
+import { Countdown, Notifications, VoteHistory, updateVotes } from "./Activity";
 import {
   type Address,
   type EIP1193Provider,
@@ -83,7 +84,7 @@ async function load(
     toBlock: blockNumber,
     strict: true,
   });
-  const now = BigInt(Math.floor(Date.now() / 1000));
+  const now = seconds();
   const [owners, threshold, limit, epoch, balance, spent] = await Promise.all([
     t.read.teamList(at),
     t.read.threshold(at),
@@ -97,10 +98,9 @@ async function load(
   for (const event of events) {
     if (event.eventName === "Executed") completed.add(event.args.id);
     if (event.eventName !== "Signed" && event.eventName !== "Revoked") continue;
-    const { id, actor } = event.args;
+    const { id } = event.args;
     const group = signatures.get(id) ?? new Set<Address>();
-    if (event.eventName === "Signed") group.add(getAddress(actor));
-    else group.delete(getAddress(actor));
+    updateVotes(group, event);
     signatures.set(id, group);
   }
   const requests = await Promise.all(
@@ -120,9 +120,7 @@ async function load(
             : "Отменена"
           : r.epoch !== epoch
             ? "Правила изменились"
-            : r.deadline <= now
-              ? "Просрочена"
-              : "";
+            : "";
         const categoryName =
           r.kind === 0 && categories
             ? categoryNames[await t.read.categoryOf([id], at)]
@@ -158,6 +156,8 @@ async function load(
     account,
   };
 }
+export type Snapshot = Awaited<ReturnType<typeof load>>;
+const seconds = () => BigInt(Math.floor(Date.now() / 1000));
 function amount(s: string) {
   if (!/^\d+([.,]\d{1,18})?$/.test(s)) throw Error("Проверьте сумму в ETH");
   return parseEther(s.replace(",", "."));
@@ -218,7 +218,12 @@ function App({
   const [vaults, setVaults] = useState<Address[]>([]),
     [index, select] = useState(0);
   const vault = vaults[index];
-  const [data, setData] = useState<Awaited<ReturnType<typeof load>>>();
+  const [data, setData] = useState<Snapshot>();
+  const [now, setNow] = useState(seconds);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(seconds()), 1000);
+    return () => clearInterval(timer);
+  }, []);
   const [panel, show] = useState(""),
     [kind, setKind] = useState(0),
     [busy, wait] = useState(false),
@@ -384,7 +389,23 @@ function App({
     setTab("Заявки");
   }
   const d =
-    data?.address === vault && data?.account === account ? data : undefined;
+    data?.address === vault && data?.account === account
+      ? {
+          ...data,
+          requests: data.requests.map((r) =>
+            !r.status && r.deadline <= now ? { ...r, status: "Просрочена" } : r,
+          ),
+        }
+      : undefined;
+  function showHistory(id: bigint) {
+    search("№" + (id + 1n));
+    filterEvents("");
+    setScreen("Обзор");
+    setTab("История");
+    requestAnimationFrame(() =>
+      document.querySelector("article")?.scrollIntoView(),
+    );
+  }
   const member = d?.owners.includes(getAddress(account));
   const pending =
     d?.requests.filter(
@@ -561,6 +582,12 @@ function App({
             </select>
             <button onClick={() => show("Новая казна")}>＋ Новая казна</button>
           </nav>
+          <Notifications
+            key={vault + account}
+            data={d}
+            now={now}
+            onHistory={showHistory}
+          />
           {analytics && !d.movements && (
             <p role="status">Загружаем даты операций…</p>
           )}
@@ -741,6 +768,15 @@ function App({
                   )}
                 </section>
               )}
+              {history &&
+                !eventType &&
+                /^№?\d+$/.test(needle) &&
+                journal.length > 0 && (
+                  <VoteHistory
+                    key={vault + needle}
+                    events={journal.slice().reverse()}
+                  />
+                )}
               {history
                 ? journal.map((e) => {
                     const request =
@@ -832,6 +868,9 @@ function App({
                             "ru",
                           )}
                         </p>
+                        {!r.status && (
+                          <Countdown remaining={r.deadline - now} />
+                        )}
                         <p className="votes">
                           Подписи　{String(r.votes)}
                           {!r.status && " · требуется " + d.threshold}
@@ -873,12 +912,7 @@ function App({
                         </details>
                         <button
                           className="trail"
-                          onClick={() => {
-                            search("№" + (r.id + 1n));
-                            filterEvents("");
-                            setTab("История");
-                            document.querySelector("article")?.scrollIntoView();
-                          }}
+                          onClick={() => showHistory(r.id)}
                         >
                           История заявки №{String(r.id + 1n)} →
                         </button>
