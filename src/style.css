@@ -176,6 +176,56 @@ details,
 summary {
   font-size: 14px;
 }
+aside {
+  min-width: 0;
+}
+.spending {
+  margin: 22px 0 16px;
+  padding: 18px 20px;
+}
+.spending > details {
+  border: 0;
+  padding: 0;
+}
+.spending summary strong {
+  float: right;
+  margin-left: 6px;
+  color: #5141bf;
+}
+.spending summary::after {
+  content: "";
+  display: block;
+  clear: both;
+}
+.grouping {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.grouping button {
+  padding: 6px 9px;
+  font-size: 13px;
+}
+.grouping button[aria-pressed="true"] {
+  background: #eeebff;
+  color: #4133a6;
+}
+.distribution {
+  display: flex;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 12px;
+  margin: 16px 0;
+}
+.breakdown span {
+  border-left: 4px solid;
+  padding-left: 6px;
+}
+.breakdown code {
+  display: block;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .quests {
   margin-top: 22px;
 }
@@ -231,6 +281,9 @@ textarea {
   section,
   .hero {
     padding: 18px;
+  }
+  .spending {
+    margin-top: 0;
   }
   .quests {
     margin: 0;

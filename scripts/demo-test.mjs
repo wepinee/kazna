@@ -20,6 +20,9 @@ try {
   const switchTo = (index) =>
     page.getByLabel("Участник").selectOption({ index });
   await button("Исполнить").waitFor();
+  const report = page.getByRole("region", { name: "Аналитика расходов" });
+  await report.locator("summary").first().click();
+  await report.getByText(/Пока нет исполненных переводов/).waitFor();
   assert(await button("Исполнить").isDisabled());
   await switchTo(1);
   await button("Подписать").click();
@@ -31,6 +34,10 @@ try {
   await button("Исполнить").click();
   await page.getByText("Исполнена", { exact: true }).waitFor();
   assert.match(await page.locator("h1").innerText(), /0.8/);
+  await report.locator("summary").first().click();
+  await report.getByText("0.2 ETH", { exact: true }).waitFor();
+  await report.getByText(/100 %/).click();
+  await report.getByText(/Дизайн афиши/).waitFor();
   await button("История").click();
   await page.getByText(/Отзыв подписи №1/).waitFor();
   await page.setViewportSize({ width: 375, height: 812 });
@@ -54,6 +61,10 @@ try {
   await button("Подтвердить").click();
   await page.getByText("Расширение команды", { exact: true }).waitFor();
   await page.getByText("2 из 3", { exact: true }).waitFor();
+  assert.equal(
+    await report.locator("summary strong").first().innerText(),
+    "0.2 ETH",
+  );
   assert(await button("Исполнить").isDisabled());
   await switchTo(0);
   await button("Подписать").click();
