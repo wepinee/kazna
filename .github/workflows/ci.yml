@@ -1,0 +1,25 @@
+name: Kazna
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.7.1
+      - run: forge fmt --check
+      - run: forge build
+      - run: forge lint --severity high -D warnings
+      - run: forge test
+      - name: Require 75% line coverage
+        run: |
+          forge coverage --report summary --report lcov
+          awk -F, '/^DA:/{n++; if($2>0)hit++} END{print hit, "of", n; exit (!n || hit*100<n*75)}' lcov.info | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: lcov.info

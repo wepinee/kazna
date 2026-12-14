@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.28;
+
+contract Treasury {
+    enum Kind {
+        Payment,
+        Replace,
+        Threshold,
+        Limit
+    }
+
+    struct Request {
+        Kind kind;
+        address author;
+        address target;
+        address previous;
+        uint256 value;
+        uint256 deadline;
+        uint256 epoch;
+        uint256 votes;
+        bool closed;
+        string memo;
+    }
+    address[] public owners;
+    mapping(address => bool) public member;
+    uint256 public threshold;
+    uint256 public limit;
+    uint256 public epoch;
+    mapping(uint256 => uint256) public spent;
+    Request[] private requests;
+    mapping(uint256 => mapping(address => bool)) public approved;
+
+    event Deposit(address indexed actor, uint256 amount);
+    event Created(address indexed actor, uint256 id);
+    event Signed(address indexed actor, uint256 id);
+    event Revoked(address indexed actor, uint256 id);
+    event Cancelled(address indexed actor, uint256 id);
+    event Executed(address indexed actor, uint256 id);
+
+    constructor(address[] memory team, uint256 required, uint256 cap) {
+        require(required >= 2 && required <= team.length && team.length <= 20);
+        for (uint256 i; i < team.length; i++) {
+            address who = team[i];
+            require(who != address(0) && !member[who] && who != address(this));
+            member[who] = true;
+        }
+        owners = team;
+        threshold = required;
+        limit = cap;
+    }
+
+    receive() external payable {
+        emit Deposit(msg.sender, msg.value);
+    }
+
+    function teamList() external view returns (address[] memory) {
+        return owners;
+    }
+
+    function get(uint256 id) external view returns (Request memory) {
+        return requests[id];
+    }
+
+    modifier active(uint256 id) {
+        Request storage r = requests[id];
+        require(member[msg.sender] && !r.closed && r.epoch == epoch && block.timestamp < r.deadline);
+        _;
+    }
+
+    function propose(Kind kind, address target, address previous, uint256 value, uint256 deadline, string calldata memo)
+        external
+        returns (uint256 id)
+    {
+        require(member[msg.sender] && deadline > block.timestamp && bytes(memo).length > 0 && bytes(memo).length <= 256);
+        if (kind == Kind.Payment) require(value > 0 && target != address(0) && target != address(this));
+        if (kind == Kind.Replace) {
+            require(member[previous] && !member[target] && target != address(0) && target != address(this));
+        }
+        if (kind == Kind.Threshold) require(value >= 2 && value <= owners.length);
+        id = requests.length;
+        requests.push(Request(kind, msg.sender, target, previous, value, deadline, epoch, 1, false, memo));
+        approved[id][msg.sender] = true;
+        emit Created(msg.sender, id);
+        emit Signed(msg.sender, id);
+    }
+
+    function sign(uint256 id) external active(id) {
+        require(!approved[id][msg.sender]);
+        approved[id][msg.sender] = true;
+        requests[id].votes++;
+        emit Signed(msg.sender, id);
+    }
+
+    function revoke(uint256 id) external active(id) {
+        require(approved[id][msg.sender]);
+        approved[id][msg.sender] = false;
+        requests[id].votes--;
+        emit Revoked(msg.sender, id);
+    }
+
+    function cancel(uint256 id) external active(id) {
+        require(requests[id].author == msg.sender);
+        requests[id].closed = true;
+        emit Cancelled(msg.sender, id);
+    }
+
+    function execute(uint256 id) external active(id) {
+        Request storage r = requests[id];
+        require(r.votes >= threshold);
+        r.closed = true;
+        if (r.kind == Kind.Payment) {
+            uint256 day = block.timestamp / 1 days;
+            spent[day] += r.value;
+            require(limit == 0 || spent[day] <= limit);
+            emit Executed(msg.sender, id);
+            (bool ok,) = payable(r.target).call{value: r.value}("");
+            require(ok);
+            return;
+        }
+        // A new policy invalidates every outstanding vote under the old one.
+        epoch++;
+        if (r.kind == Kind.Replace) {
+            member[r.previous] = false;
+            member[r.target] = true;
+            for (uint256 i; i < owners.length; i++) {
+                if (owners[i] == r.previous) owners[i] = r.target;
+            }
+        } else if (r.kind == Kind.Threshold) {
+            threshold = r.value;
+        } else {
+            limit = r.value;
+        }
+        emit Executed(msg.sender, id);
+    }
+}
+
+contract TreasuryFactory {
+    event Launched(address indexed actor, address treasury);
+
+    function create(address[] calldata team, uint256 required, uint256 cap) external returns (Treasury treasury) {
+        treasury = new Treasury(team, required, cap);
+        emit Launched(msg.sender, address(treasury));
+    }
+}
