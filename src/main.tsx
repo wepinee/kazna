@@ -139,6 +139,8 @@ function App({
     [error, fail] = useState(""),
     [tick, refresh] = useState(0);
   const [history, archive] = useState(false);
+  const [query, search] = useState("");
+  const [eventType, filterEvents] = useState("");
   const wallet = createWalletClient({
     chain,
     account,
@@ -298,6 +300,34 @@ function App({
   const actor = getAddress(account);
   const own = d?.events.filter((e) => getAddress(e.args.actor) === actor) ?? [];
   const requestsById = new Map(d?.requests.map((r) => [r.id, r]));
+  const needle = query.trim().toLowerCase();
+  const journal = history
+    ? (d?.events
+        .filter((event) => {
+          if (eventType && event.eventName !== eventType) return false;
+          if (!needle) return true;
+          const id = "id" in event.args ? event.args.id : undefined;
+          const request = id === undefined ? undefined : requestsById.get(id);
+          if (/^№?\d+$/.test(needle))
+            return (
+              id !== undefined && String(id + 1n) === needle.replace("№", "")
+            );
+          return [
+            event.args.actor,
+            event.transactionHash,
+            request?.memo,
+            request?.categoryName,
+            request?.target,
+            request?.previous,
+          ].some(
+            (value) =>
+              value &&
+              value !== zeroAddress &&
+              value.toLowerCase().includes(needle),
+          );
+        })
+        .reverse() ?? [])
+    : [];
   const joined = (id: bigint, signer: Address) => {
     const request = requestsById.get(id);
     return !!request && getAddress(request.author) !== getAddress(signer);
@@ -404,7 +434,11 @@ function App({
             <select
               aria-label="Казна"
               value={index}
-              onChange={(e) => select(+e.target.value)}
+              onChange={(e) => {
+                select(+e.target.value);
+                search("");
+                filterEvents("");
+              }}
             >
               {vaults.map((v, i) => (
                 <option key={v} value={i}>
@@ -528,21 +562,72 @@ function App({
                   </button>
                 ))}
               </nav>
+              {history && (
+                <section className="journal">
+                  <input
+                    type="search"
+                    aria-label="Поиск по истории"
+                    placeholder="№ заявки, адрес или описание"
+                    value={query}
+                    onChange={(e) => search(e.target.value)}
+                  />
+                  <select
+                    aria-label="Событие"
+                    value={eventType}
+                    onChange={(e) => filterEvents(e.target.value)}
+                  >
+                    <option value="">Все события</option>
+                    {Object.entries(labels).map(([key, title]) => (
+                      <option key={key} value={key}>
+                        {title}
+                      </option>
+                    ))}
+                  </select>
+                  <span role="status">
+                    {journal.length
+                      ? "Событий — " + journal.length
+                      : "Совпадений нет"}
+                  </span>
+                  {(query || eventType) && (
+                    <button
+                      onClick={() => {
+                        search("");
+                        filterEvents("");
+                      }}
+                    >
+                      Сбросить
+                    </button>
+                  )}
+                </section>
+              )}
               {history
-                ? d.events
-                    .slice()
-                    .reverse()
-                    .map((e) => (
+                ? journal.map((e) => {
+                    const request =
+                      "id" in e.args ? requestsById.get(e.args.id) : undefined;
+                    return (
                       <section key={e.transactionHash + e.logIndex}>
                         <b>Блок {String(e.blockNumber)}</b>
                         {labels[e.eventName]}{" "}
                         {"id" in e.args
                           ? "№" + (e.args.id + 1n)
                           : money(e.args.amount)}
-                        <p>{e.args.actor}</p>
-                        <code>{e.transactionHash}</code>
+                        {request && <h2>{request.memo}</h2>}
+                        {request?.kind === 0 && (
+                          <p>
+                            {money(request.value)} ·{" "}
+                            {request.categoryName ?? "Перевод"}
+                            <br />
+                            Получатель　{request.target}
+                          </p>
+                        )}
+                        <p>Участник　{e.args.actor}</p>
+                        <details>
+                          <summary>Хеш транзакции</summary>
+                          <code>{e.transactionHash}</code>
+                        </details>
                       </section>
-                    ))
+                    );
+                  })
                 : d.requests.map((r) => {
                     const ready = r.votes >= d.threshold;
                     const reason =
@@ -616,6 +701,17 @@ function App({
                             </span>
                           )}
                         </p>
+                        <button
+                          className="trail"
+                          onClick={() => {
+                            search("№" + (r.id + 1n));
+                            filterEvents("");
+                            archive(true);
+                            document.querySelector("article")?.scrollIntoView();
+                          }}
+                        >
+                          История заявки №{String(r.id + 1n)} →
+                        </button>
                         {!r.status && member && (
                           <>
                             {reason && <p>{reason}</p>}

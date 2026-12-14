@@ -50,7 +50,16 @@ try {
   await report.getByText("0.2 ETH", { exact: true }).waitFor();
   await report.getByText(/100 %/).click();
   await report.getByText(/Дизайн афиши/).waitFor();
-  await button("История").click();
+  await button("История заявки №1 →").click();
+  await page.getByText(/Отзыв подписи №1/).waitFor();
+  const query = page.getByLabel("Поиск по истории");
+  assert.equal(await query.inputValue(), "№1");
+  await page.getByLabel("Событие", { exact: true }).selectOption("Executed");
+  await query.fill("АФИШИ");
+  await page.getByText("Событий — 1", { exact: true }).waitFor();
+  await query.fill("№12");
+  await page.getByText("Совпадений нет").waitFor();
+  await button("Сбросить").click();
   await page.getByText(/Отзыв подписи №1/).waitFor();
   await page.setViewportSize({ width: 375, height: 812 });
   assert(
