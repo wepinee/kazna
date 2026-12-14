@@ -7,3 +7,5 @@ dist/
 lcov.info
 src/abi.ts
 *.log
+
+public/network.json
