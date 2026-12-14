@@ -11,7 +11,11 @@ try {
   page.on("console", (m) => {
     if (m.type() === "error") console.error(m.text().slice(0, 160));
   });
-  await page.goto("http://127.0.0.1:5173/");
+  await page.goto(
+    process.argv.includes("--preview")
+      ? "http://127.0.0.1:5174/"
+      : "http://127.0.0.1:5173/",
+  );
   const button = (name) => page.getByRole("button", { name, exact: true });
   const switchTo = (index) =>
     page.getByLabel("Участник").selectOption({ index });
@@ -35,6 +39,38 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
+  await button("Заявки").click();
+  const { accounts } = await (
+    await page.request.get(new URL("/network.json", page.url()).href)
+  ).json();
+  const candidate = accounts[3];
+  const propose = async (label, memo) => {
+    await button("＋ Новая заявка").click();
+    await page.getByLabel("Тип заявки").selectOption({ label });
+    await page.getByLabel("Обоснование").fill(memo);
+  };
+  await propose("Добавление владельца", "Расширение команды");
+  await page.getByLabel("Новый адрес").fill(candidate);
+  await button("Подтвердить").click();
+  await page.getByText("Расширение команды", { exact: true }).waitFor();
+  await page.getByText("2 из 3", { exact: true }).waitFor();
+  assert(await button("Исполнить").isDisabled());
+  await switchTo(0);
+  await button("Подписать").click();
+  await button("Исполнить").click();
+  await page.getByText("2 из 4", { exact: true }).waitFor();
+  await switchTo(3);
+  await propose("Исключение владельца", "Выход из команды");
+  await page.getByLabel("Кого исключить").selectOption(candidate);
+  await button("Подтвердить").click();
+  await page.getByText("Выход из команды", { exact: true }).waitFor();
+  await switchTo(1);
+  await button("Подписать").click();
+  await button("Исполнить").click();
+  await page.getByText("2 из 3", { exact: true }).waitFor();
+  await switchTo(3);
+  await button("＋ Новая заявка").waitFor();
+  assert(await button("＋ Новая заявка").isDisabled());
   console.log("Demo passed");
 } finally {
   await browser.close();

@@ -46,19 +46,24 @@ if (mode === "build") {
   run(process.execPath, "node_modules/vite/bin/vite.js", "build");
   process.exit(0);
 }
-const rpc = "http://127.0.0.1:8545";
+const preview = mode === "preview";
+const port = preview ? 5174 : 5173;
+const rpcPort = preview ? 8546 : 8545;
+const rpc = "http://127.0.0.1:" + rpcPort;
 const transport = http(rpc, { retryCount: 0 });
 const client = createPublicClient({ chain, transport });
 if (await client.getChainId().catch(() => 0))
-  throw Error("Порт 8545 уже занят");
+  throw Error("Порт занят " + rpcPort);
 const node = spawn(
   bin("anvil"),
   [
     "--silent",
+    "--port",
+    String(rpcPort),
     "--host",
     "127.0.0.1",
     "--allow-origin",
-    "http://127.0.0.1:5173",
+    "http://127.0.0.1:" + port,
   ],
   { stdio: "inherit" },
 );
@@ -123,14 +128,28 @@ await mine(
   }),
 );
 console.log("Казна", treasury);
-mkdirSync("public", { recursive: true });
-writeFileSync(
-  "public/network.json",
-  JSON.stringify({ address, accounts: accounts.slice(0, 5) }),
-);
+const network = JSON.stringify({
+  address,
+  accounts: accounts.slice(0, 5),
+  teamChanges: true,
+});
 const { createServer } = await import("vite");
 const server = await createServer({
-  server: { host: "127.0.0.1", port: 5173, strictPort: true },
+  cacheDir: preview ? ".tools/preview-cache" : undefined,
+  define: { "import.meta.env.VITE_PREVIEW": JSON.stringify(preview) },
+  plugins: [
+    {
+      name: "local-network",
+      configureServer(server) {
+        server.middlewares.use("/network.json", (_req, res) => {
+          res.setHeader("Content-Type", "application/json");
+          res.setHeader("Cache-Control", "no-store");
+          res.end(network);
+        });
+      },
+    },
+  ],
+  server: { host: "127.0.0.1", port, strictPort: true },
 });
 await server.listen();
 server.printUrls();
