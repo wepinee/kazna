@@ -26,6 +26,9 @@ header {
   border-bottom: 1px solid #dfe4eb;
 }
 header strong {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin-right: auto;
   font-size: 26px;
   letter-spacing: -1px;
@@ -97,11 +100,95 @@ article section {
   margin-bottom: 14px;
 }
 .hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   background:
-    radial-gradient(ellipse at 98% 20%, #5044a8, transparent 58%), #182044;
+    radial-gradient(ellipse at 88% 22%, #5945c9, transparent 68%), #16183d;
   color: white;
   align-self: stretch;
   padding: 30px;
+}
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: radial-gradient(#fff3 1px, transparent 1.3px) 0 0/19px 19px;
+  mask-image: linear-gradient(90deg, transparent 40%, black);
+}
+.seal {
+  position: absolute;
+  right: 3%;
+  top: 3%;
+  width: 31%;
+  max-width: 215px;
+  z-index: -1;
+}
+.hero h1 {
+  max-width: 68%;
+  font-variant-numeric: tabular-nums;
+}
+.hero p {
+  max-width: 72%;
+}
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  background: #efedff;
+  color: #5141bf;
+  border-radius: 50%;
+  width: 28px;
+  height: 28px;
+  margin: 0 6px;
+}
+.owners details {
+  padding: 9px 0;
+}
+.owners details:last-child {
+  padding-bottom: 0;
+}
+.owners code {
+  display: block;
+  font-size: 12px;
+}
+.request h2 {
+  margin-bottom: 5px;
+}
+.request small {
+  display: block;
+  margin-bottom: 12px;
+}
+.request > strong {
+  font-size: 24px;
+  letter-spacing: -0.7px;
+}
+.request b.ok {
+  background: #dff8ef;
+  color: #076447;
+}
+.votes {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid #e8ebf3;
+}
+.votes span {
+  display: flex;
+  flex: 1;
+  max-width: 140px;
+  gap: 3px;
+  margin: 0;
+}
+.votes i {
+  height: 6px;
+  border-radius: 4px;
+  flex: 1;
+  background: #e6e5f3;
+}
+.votes i.filled {
+  background: #5b49db;
 }
 .hero button {
   color: #172043;
@@ -169,7 +256,7 @@ b {
   border-radius: 9px;
 }
 details,
-.quests div {
+.quests .quest {
   padding: 12px 0;
   border-top: 1px solid #e9ebf2;
 }
@@ -227,10 +314,63 @@ aside {
   overflow-wrap: anywhere;
 }
 .quests {
-  margin-top: 22px;
+  padding: 18px 20px 10px;
+}
+.quests nav {
+  margin: 0;
+  gap: 4px;
+  background: #f2f3fa;
+  padding: 4px;
+  border-radius: 14px;
+}
+.quests button {
+  flex: 1;
+  background: transparent;
+  border: none;
+  font-size: 14px;
+  padding: 9px 4px;
+  margin: 0;
+  color: #606c83;
+}
+.quests button[aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 2px 6px #30306018;
+  color: #4e3fc0;
+}
+.rank {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 0;
+}
+.rank b {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.rank h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.rank span {
+  font-size: 12px;
+}
+.quest strong span {
+  display: inline-grid;
+  place-items: center;
+  margin: 0 10px 0 0;
+  border-radius: 8px;
+  width: 25px;
+  height: 25px;
+  background: #eeedfc;
+  color: #5948d5;
+}
+.quest.done strong span {
+  background: #d4f7e9;
+  color: #09644b;
 }
 .quests p {
-  margin: 3px 0 0 28px;
+  margin: 2px 0 0 35px;
+  font-size: 13px;
 }
 .done strong {
   color: #08724b;
@@ -284,6 +424,19 @@ textarea {
   }
   .spending {
     margin-top: 0;
+  }
+  .hero p {
+    max-width: 100%;
+    margin-top: 32px;
+  }
+  .seal {
+    width: 32%;
+    right: 2%;
+  }
+  .request b {
+    float: none;
+    display: inline-block;
+    margin: 0 8px 6px 0;
   }
   .quests {
     margin: 0;

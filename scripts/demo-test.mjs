@@ -20,19 +20,31 @@ try {
   const switchTo = (index) =>
     page.getByLabel("Участник").selectOption({ index });
   await button("Исполнить").waitFor();
+  const achievements = page.getByRole("region", { name: "Достижения" });
+  const progress = async (n) =>
+    achievements.getByText(n + " / 4", { exact: true }).waitFor();
+  await progress(1);
   const report = page.getByRole("region", { name: "Аналитика расходов" });
   await report.locator("summary").first().click();
   await report.getByText(/Пока нет исполненных переводов/).waitFor();
   assert(await button("Исполнить").isDisabled());
   await switchTo(1);
+  await progress(0);
   await button("Подписать").click();
   await page.getByText("Можно исполнить").waitFor();
+  await progress(1);
   await button("Отозвать").click();
   await page.getByText("Сбор подписей").waitFor();
+  await progress(2);
   assert(await button("Исполнить").isDisabled());
   await button("Подписать").click();
   await button("Исполнить").click();
   await page.getByText("Исполнена", { exact: true }).waitFor();
+  await progress(2);
+  await button("Команда").click();
+  await achievements.getByText("Миссии команды").waitFor();
+  await progress(2);
+  await button("Мои значки").click();
   assert.match(await page.locator("h1").innerText(), /0.8/);
   await report.locator("summary").first().click();
   await report.getByText("0.2 ETH", { exact: true }).waitFor();
@@ -71,6 +83,7 @@ try {
   await button("Исполнить").click();
   await page.getByText("2 из 4", { exact: true }).waitFor();
   await switchTo(3);
+  await progress(0);
   await propose("Исключение владельца", "Выход из команды");
   await page.getByLabel("Кого исключить").selectOption(candidate);
   await button("Подтвердить").click();
@@ -81,6 +94,7 @@ try {
   await page.getByText("2 из 3", { exact: true }).waitFor();
   await switchTo(3);
   await button("＋ Новая заявка").waitFor();
+  await progress(2);
   assert(await button("＋ Новая заявка").isDisabled());
   await switchTo(0);
   await propose("Перевод", "Аренда зала");
@@ -92,8 +106,14 @@ try {
   await button("Подтвердить").click();
   await page.getByText("Категория · Мероприятия").waitFor();
   await page.reload();
+  await progress(2);
   await page.getByText("Категория · Мероприятия").waitFor();
   await page.getByText("Категория · Дизайн").waitFor();
+  await button("＋ Новая казна").click();
+  await button("Подтвердить").click();
+  await progress(0);
+  await page.getByLabel("Казна", { exact: true }).selectOption({ index: 0 });
+  await progress(2);
   console.log("Demo passed");
 } finally {
   await browser.close();
