@@ -25,17 +25,30 @@ try {
   const progress = async (n) =>
     achievements.getByText(n + " / 4", { exact: true }).waitFor();
   await progress(1);
+  const inbox = button("Ждут меня");
+  await inbox.click();
+  await page.getByText(/Нет заявок, которым нужна/).waitFor();
+  await button("Заявки").click();
+  const forecast = page.getByRole("group", { name: "Прогноз перевода" });
+  assert.equal(await forecast.getByText("0.8 ETH", { exact: true }).count(), 2);
   const report = page.getByRole("region", { name: "Аналитика расходов" });
   await report.locator("summary").first().click();
   await report.getByText(/Пока нет исполненных переводов/).waitFor();
   assert(await button("Исполнить").isDisabled());
   await switchTo(1);
   await progress(0);
+  await inbox.click();
+  await button("Подписать").waitFor();
+  await button("Заявки").click();
   await button("Подписать").click();
   await page.getByText("Можно исполнить").waitFor();
+  await page.getByText("Кто подписал", { exact: true }).click();
+  assert.equal(await page.locator(".signers strong").count(), 2);
   await progress(1);
   await button("Отозвать").click();
   await page.getByText("Сбор подписей").waitFor();
+  assert.equal(await page.locator(".signers strong").count(), 1);
+  await page.getByText("Без подписи · Вы").waitFor();
   await progress(2);
   assert(await button("Исполнить").isDisabled());
   await button("Подписать").click();
@@ -141,7 +154,13 @@ try {
   await page
     .getByLabel("Категория расхода")
     .selectOption({ label: "Мероприятия" });
+  await page.getByLabel("Сумма в ETH").fill("1.1");
+  await page.locator("form").getByText("Сверх доступного лимита").waitFor();
   await page.getByLabel("Сумма в ETH").fill("0.1");
+  assert.equal(
+    await page.locator("form .forecast strong").first().innerText(),
+    "0.7 ETH",
+  );
   await button("Подтвердить").click();
   await page.getByText("Категория · Мероприятия").waitFor();
   await page.reload();

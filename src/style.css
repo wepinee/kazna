@@ -276,6 +276,68 @@ article section {
 .trail:hover {
   text-decoration: underline;
 }
+.badge {
+  display: inline-block;
+  margin: 0 0 0 6px;
+  min-width: 20px;
+  padding: 1px 5px;
+  border-radius: 8px;
+  font-size: 12px;
+  background: #eeedff;
+  color: #5141bf;
+}
+.forecast {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 14px;
+  padding: 14px 16px;
+  margin: 16px 0;
+  background: #f4f6fb;
+  border-radius: 14px;
+}
+.forecast span,
+.forecast strong {
+  display: block;
+  margin: 0;
+}
+.forecast span {
+  font-size: 13px;
+}
+.forecast strong {
+  color: #176550;
+  font-size: 17px;
+}
+.forecast .warning {
+  color: #a22643;
+}
+.forecast small {
+  grid-column: 1/-1;
+  color: #58657f;
+  font-weight: 400;
+  margin: 0;
+}
+.signers {
+  padding: 10px 0 15px;
+}
+.signers strong {
+  color: #08724b;
+}
+.signers code {
+  display: block;
+  font-size: 12px;
+}
+article nav {
+  gap: 6px;
+}
+@media (max-width: 430px) {
+  article nav button {
+    padding: 8px 6px;
+    font-size: 13px;
+  }
+  .forecast {
+    grid-template-columns: 1fr;
+  }
+}
 .hero {
   position: relative;
   isolation: isolate;

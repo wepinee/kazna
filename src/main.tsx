@@ -73,33 +73,46 @@ async function load(
   analytics: boolean,
 ) {
   const t = getContract({ address, abi, client: rpc });
+  const blockNumber = await rpc.getBlockNumber({ cacheTime: 0 });
+  const at = { blockNumber };
   const events = await rpc.getContractEvents({
     address,
     abi,
     fromBlock: 0n,
+    toBlock: blockNumber,
     strict: true,
   });
   const now = BigInt(Math.floor(Date.now() / 1000));
   const [owners, threshold, limit, epoch, balance, spent] = await Promise.all([
-    t.read.teamList(),
-    t.read.threshold(),
-    t.read.limit(),
-    t.read.epoch(),
-    rpc.getBalance({ address }),
-    t.read.spent([now / 86400n]),
+    t.read.teamList(at),
+    t.read.threshold(at),
+    t.read.limit(at),
+    t.read.epoch(at),
+    rpc.getBalance({ address, blockNumber }),
+    t.read.spent([now / 86400n], at),
   ]);
+  const signatures = new Map<bigint, Set<Address>>();
+  const completed = new Set<bigint>();
+  for (const event of events) {
+    if (event.eventName === "Executed") completed.add(event.args.id);
+    if (event.eventName !== "Signed" && event.eventName !== "Revoked") continue;
+    const { id, actor } = event.args;
+    const group = signatures.get(id) ?? new Set<Address>();
+    if (event.eventName === "Signed") group.add(getAddress(actor));
+    else group.delete(getAddress(actor));
+    signatures.set(id, group);
+  }
   const requests = await Promise.all(
     events
       .flatMap((e) => (e.eventName === "Created" ? [e.args.id] : []))
       .reverse()
       .map(async (id) => {
         const [r, signed] = await Promise.all([
-          t.read.get([id]),
-          t.read.approved([id, account]),
+          t.read.get([id], at),
+          t.read.approved([id, account], at),
         ]);
-        const executed = events.some(
-          (e) => e.eventName === "Executed" && e.args.id === id,
-        );
+        const executed = completed.has(id);
+        const signers = signatures.get(id) ?? new Set<Address>();
         const status = r.closed
           ? executed
             ? "Исполнена"
@@ -111,9 +124,9 @@ async function load(
               : "";
         const categoryName =
           r.kind === 0 && categories
-            ? categoryNames[await t.read.categoryOf([id])]
+            ? categoryNames[await t.read.categoryOf([id], at)]
             : undefined;
-        return { ...r, id, signed, status, categoryName };
+        return { ...r, id, signed, signers, status, categoryName };
       }),
   );
   const byId = new Map(requests.map((r) => [r.id, r]));
@@ -148,6 +161,46 @@ function amount(s: string) {
   if (!/^\d+([.,]\d{1,18})?$/.test(s)) throw Error("Проверьте сумму в ETH");
   return parseEther(s.replace(",", "."));
 }
+function Forecast({
+  value,
+  balance,
+  limit,
+  spent,
+}: {
+  value: bigint;
+  balance: bigint;
+  limit: bigint;
+  spent: bigint;
+}) {
+  const left = limit > spent ? limit - spent : 0n;
+  const shortage = value > balance;
+  const capped = limit !== 0n && value > left;
+  return (
+    <div className="forecast" aria-label="Прогноз перевода" role="group">
+      <div>
+        <span>
+          {shortage ? "Не хватает на балансе" : "Баланс после перевода"}
+        </span>
+        <strong className={shortage ? "warning" : ""}>
+          {money(shortage ? value - balance : balance - value)}
+        </strong>
+      </div>
+      <div>
+        <span>
+          {capped ? "Сверх доступного лимита" : "Остаток лимита на день"}
+        </span>
+        <strong className={capped ? "warning" : ""}>
+          {limit === 0n
+            ? "Без лимита"
+            : money(capped ? value - left : left - value)}
+        </strong>
+      </div>
+      <small>
+        Расчёт на текущий момент. Открытые заявки не резервируют средства.
+      </small>
+    </div>
+  );
+}
 function App({
   address,
   accounts,
@@ -170,7 +223,12 @@ function App({
     [busy, wait] = useState(false),
     [error, fail] = useState(""),
     [tick, refresh] = useState(0);
-  const [history, archive] = useState(false);
+  const [tab, setTab] = useState("Заявки");
+  const history = tab === "История";
+  const [inputValue, setInputValue] = useState("");
+  const draftValue = /^\d+([.,]\d{1,18})?$/.test(inputValue.trim())
+    ? amount(inputValue.trim())
+    : 0n;
   const [analytics, setAnalytics] = useState(dashboard);
   const [query, search] = useState("");
   const [eventType, filterEvents] = useState("");
@@ -181,7 +239,10 @@ function App({
   });
   useEffect(() => {
     let live = true;
+    let loading = false;
     async function sync() {
+      if (loading) return;
+      loading = true;
       try {
         const list = (
           await rpc.getContractEvents({
@@ -200,6 +261,8 @@ function App({
       } catch {
         if (live)
           fail("Нет связи с казной. Проверьте Anvil и обновите страницу.");
+      } finally {
+        loading = false;
       }
     }
     sync();
@@ -316,11 +379,15 @@ function App({
           ]),
         );
     }
-    archive(false);
+    setTab("Заявки");
   }
   const d =
     data?.address === vault && data?.account === account ? data : undefined;
   const member = d?.owners.includes(getAddress(account));
+  const pending =
+    d?.requests.filter(
+      (r) => member && !r.status && !r.signed && r.votes < d.threshold,
+    ) ?? [];
   const blocked =
     panel === "Новая заявка" &&
     d &&
@@ -577,6 +644,7 @@ function App({
                   disabled={!member}
                   onClick={() => {
                     setKind(0);
+                    setInputValue("");
                     show("Новая заявка");
                   }}
                 >
@@ -610,13 +678,19 @@ function App({
           <div className="grid" hidden={analytics}>
             <article>
               <nav>
-                {["Заявки", "История"].map((x, i) => (
+                {["Заявки", "Ждут меня", "История"].map((x) => (
                   <button
                     key={x}
-                    className={history === !!i ? "active" : ""}
-                    onClick={() => archive(!!i)}
+                    className={tab === x ? "active" : ""}
+                    aria-pressed={tab === x}
+                    onClick={() => setTab(x)}
                   >
                     {x}
+                    {x === "Ждут меня" && (
+                      <span className="badge" aria-hidden="true">
+                        {pending.length}
+                      </span>
+                    )}
                   </button>
                 ))}
               </nav>
@@ -686,7 +760,7 @@ function App({
                       </section>
                     );
                   })
-                : d.requests.map((r) => {
+                : (tab === "Ждут меня" ? pending : d.requests).map((r) => {
                     const ready = r.votes >= d.threshold;
                     const reason =
                       r.kind !== 0
@@ -735,6 +809,14 @@ function App({
                           </strong>
                         )}
                         {r.kind === 0 && <p>Кому　{r.target}</p>}
+                        {r.kind === 0 && !r.status && (
+                          <Forecast
+                            value={r.value}
+                            balance={d.balance}
+                            limit={d.limit}
+                            spent={d.spent}
+                          />
+                        )}
                         <p>
                           Автор　{short(r.author)} · до{" "}
                           {new Date(Number(r.deadline) * 1000).toLocaleString(
@@ -759,12 +841,33 @@ function App({
                             </span>
                           )}
                         </p>
+                        <details className="signers">
+                          <summary>Кто подписал</summary>
+                          {Array.from(r.signers).map((a) => (
+                            <p key={a}>
+                              <strong>
+                                ✓ {a === actor ? "Вы" : "Подпись"}
+                              </strong>{" "}
+                              <code>{a}</code>
+                            </p>
+                          ))}
+                          {!r.signers.size && <p>Нет подписей</p>}
+                          {!r.status &&
+                            d.owners
+                              .filter((a) => !r.signers.has(a))
+                              .map((a) => (
+                                <p key={a}>
+                                  Без подписи {a === actor ? "· Вы" : ""}{" "}
+                                  <code>{a}</code>
+                                </p>
+                              ))}
+                        </details>
                         <button
                           className="trail"
                           onClick={() => {
                             search("№" + (r.id + 1n));
                             filterEvents("");
-                            archive(true);
+                            setTab("История");
                             document.querySelector("article")?.scrollIntoView();
                           }}
                         >
@@ -813,7 +916,14 @@ function App({
                       </section>
                     );
                   })}
-              {!history && !d.requests.length && (
+              {tab === "Ждут меня" && !pending.length && (
+                <section>
+                  {member
+                    ? "Нет заявок, которым нужна ваша подпись."
+                    : "Подписывать заявки могут только владельцы казны."}
+                </section>
+              )}
+              {tab === "Заявки" && !d.requests.length && (
                 <section>
                   Заявок пока нет. Создайте первую вместе с командой.
                 </section>
@@ -952,7 +1062,10 @@ function App({
                         <select
                           aria-label="Тип заявки"
                           value={kind}
-                          onChange={(e) => setKind(+e.target.value)}
+                          onChange={(e) => {
+                            setKind(+e.target.value);
+                            setInputValue("");
+                          }}
                         >
                           {types
                             .slice(0, teamChanges ? types.length : ADD)
@@ -1043,9 +1156,24 @@ function App({
                           : kind === 2
                             ? "Порог"
                             : "Лимит в ETH, 0 отключает ограничение"}
-                        <input name="value" required />
+                        <input
+                          key={kind}
+                          name="value"
+                          required
+                          onChange={(e) => setInputValue(e.target.value)}
+                        />
                       </label>
                     )}
+                    {panel === "Новая заявка" &&
+                      kind === 0 &&
+                      draftValue > 0n && (
+                        <Forecast
+                          value={draftValue}
+                          balance={d.balance}
+                          limit={d.limit}
+                          spent={d.spent}
+                        />
+                      )}
                   </>
                 )}
                 <button className="primary" disabled={!!blocked}>
