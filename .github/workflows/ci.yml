@@ -23,3 +23,16 @@ jobs:
         with:
           name: coverage
           path: lcov.info
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - name: Test two signers on Anvil
+        run: |
+          npm run dev > demo.log 2>&1 &
+          curl --retry 25 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:5173/ || { cat demo.log; exit 1; }
+          node scripts/demo-test.mjs
