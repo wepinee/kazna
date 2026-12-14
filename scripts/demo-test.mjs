@@ -1,5 +1,6 @@
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 const browser = await chromium.launch({
   channel: process.platform === "win32" ? "msedge" : "chrome",
   headless: true,
@@ -50,6 +51,35 @@ try {
   await report.getByText("0.2 ETH", { exact: true }).waitFor();
   await report.getByText(/100 %/).click();
   await report.getByText(/Дизайн афиши/).waitFor();
+  await button("Аналитика").click();
+  const totals = page.locator(".totals strong");
+  await totals.first().waitFor();
+  assert.deepEqual(await totals.allTextContents(), [
+    "1 ETH",
+    "0.2 ETH",
+    "0.8 ETH",
+  ]);
+  const bars = page.locator(".bars button");
+  assert.equal(await bars.count(), 7);
+  await bars.first().click();
+  await page
+    .locator(".day")
+    .getByText(/операций 0/)
+    .waitFor();
+  await button("30 дней").click();
+  assert.equal(await bars.count(), 30);
+  const download = page.waitForEvent("download");
+  await button("Скачать CSV").click();
+  const csv = await readFile(await (await download).path(), "utf8");
+  assert.equal(csv.split("\n").length, 31);
+  assert.match(csv, /;1;0,2;0,8;2$/);
+  await page.setViewportSize({ width: 375, height: 812 });
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await button("Обзор").click();
   await button("История заявки №1 →").click();
   await page.getByText(/Отзыв подписи №1/).waitFor();
   const query = page.getByLabel("Поиск по истории");

@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import Spending from "./Spending";
+import Analytics from "./Analytics";
 import {
   type Address,
   type EIP1193Provider,
@@ -19,11 +20,21 @@ import { abi, factory } from "./abi";
 import "./style.css";
 
 const preview = import.meta.env.VITE_PREVIEW === true;
-const transport = http(
-  preview ? "http://127.0.0.1:8546" : "http://127.0.0.1:8545",
-  { retryCount: 0 },
-);
+const dashboard = import.meta.env.VITE_DASHBOARD === true;
+const rpcPort = dashboard ? 8550 : preview ? 8546 : 8545;
+const transport = http("http://127.0.0.1:" + rpcPort, { retryCount: 0 });
 const rpc = createPublicClient({ chain, transport });
+const daysByHash = new Map<Address, number>();
+async function blockDay(hash: Address) {
+  const cached = daysByHash.get(hash);
+  if (cached !== undefined) return cached;
+  const day = Number(
+    (await rpc.getBlock({ blockHash: hash })).timestamp / 86400n,
+  );
+  if (daysByHash.size >= 1024) daysByHash.clear();
+  daysByHash.set(hash, day);
+  return day;
+}
 const injected = (window as Window & { ethereum?: EIP1193Provider }).ethereum;
 const short = (a: string) => a.slice(0, 6) + "…" + a.slice(-4);
 const money = (n: bigint) => formatEther(n) + " ETH";
@@ -55,7 +66,12 @@ const categoryNames = [
   "Мероприятия",
   "Оборудование",
 ];
-async function load(address: Address, account: Address, categories: boolean) {
+async function load(
+  address: Address,
+  account: Address,
+  categories: boolean,
+  analytics: boolean,
+) {
   const t = getContract({ address, abi, client: rpc });
   const events = await rpc.getContractEvents({
     address,
@@ -100,7 +116,23 @@ async function load(address: Address, account: Address, categories: boolean) {
         return { ...r, id, signed, status, categoryName };
       }),
   );
+  const byId = new Map(requests.map((r) => [r.id, r]));
+  const movements = analytics
+    ? await Promise.all(
+        events.flatMap((e) => {
+          const payment =
+            e.eventName === "Executed" ? byId.get(e.args.id) : undefined;
+          if (e.eventName !== "Deposit" && payment?.kind !== 0) return [];
+          const deposit = e.eventName === "Deposit" ? e.args.amount : 0n;
+          return [
+            blockDay(e.blockHash).then((day) => ({ day, deposit, payment })),
+          ];
+        }),
+      )
+    : undefined;
   return {
+    movements,
+    today: Number(now / 86400n),
     owners,
     threshold,
     limit,
@@ -139,6 +171,7 @@ function App({
     [error, fail] = useState(""),
     [tick, refresh] = useState(0);
   const [history, archive] = useState(false);
+  const [analytics, setAnalytics] = useState(dashboard);
   const [query, search] = useState("");
   const [eventType, filterEvents] = useState("");
   const wallet = createWalletClient({
@@ -159,7 +192,7 @@ function App({
             strict: true,
           })
         ).map((e) => e.args.treasury);
-        const result = await load(list[index], account, categories);
+        const result = await load(list[index], account, categories, analytics);
         if (live) {
           setVaults(list);
           setData(result);
@@ -175,7 +208,7 @@ function App({
       live = false;
       clearInterval(timer);
     };
-  }, [account, index, tick, address, categories]);
+  }, [account, index, tick, address, categories, analytics]);
   useEffect(() => {
     if (!external || !injected) return;
     function reset() {
@@ -413,7 +446,7 @@ function App({
           ))}
         </select>
         {preview ? (
-          <small>Тестовая сеть · 8546</small>
+          <small>Тестовая сеть · {rpcPort}</small>
         ) : (
           <button disabled={busy} onClick={() => perform(connect)}>
             MetaMask
@@ -430,7 +463,21 @@ function App({
         <p>Читаем события сети…</p>
       ) : (
         <fieldset disabled={busy}>
-          <nav>
+          <nav className="workspace">
+            <div className="switcher">
+              <button
+                aria-pressed={!analytics}
+                onClick={() => setAnalytics(false)}
+              >
+                Обзор
+              </button>
+              <button
+                aria-pressed={analytics}
+                onClick={() => setAnalytics(true)}
+              >
+                Аналитика
+              </button>
+            </div>
             <select
               aria-label="Казна"
               value={index}
@@ -448,7 +495,18 @@ function App({
             </select>
             <button onClick={() => show("Новая казна")}>＋ Новая казна</button>
           </nav>
-          <div className="grid">
+          {analytics && !d.movements && (
+            <p role="status">Загружаем даты операций…</p>
+          )}
+          {analytics && d.movements && (
+            <Analytics
+              key={vault}
+              movements={d.movements}
+              today={d.today}
+              vault={vault}
+            />
+          )}
+          <div className="grid" hidden={analytics}>
             <section className="hero">
               <svg className="seal" viewBox="0 0 220 176" aria-hidden="true">
                 <defs>
@@ -549,7 +607,7 @@ function App({
               </details>
             </section>
           </div>
-          <div className="grid">
+          <div className="grid" hidden={analytics}>
             <article>
               <nav>
                 {["Заявки", "История"].map((x, i) => (
