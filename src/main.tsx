@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
+import Spending from "./Spending";
 import {
   type Address,
   type EIP1193Provider,
@@ -525,20 +526,33 @@ function App({
                 </section>
               )}
             </article>
-            <section className="quests">
-              <b>{score} / 4</b>
-              <h2>Миссии команды</h2>
-              <progress max="4" value={score} />
-              {missions.map(([name, desc, done]) => (
-                <div key={name} className={done ? "done" : ""}>
-                  <strong>
-                    {done ? "✓" : "◇"}　{name}
-                  </strong>
-                  <p>{desc}</p>
-                </div>
-              ))}
-              {score === 4 && <strong>✦ Совет экспертов</strong>}
-            </section>
+            <aside>
+              <Spending
+                key={vault}
+                requests={d.requests}
+                executed={
+                  new Set(
+                    d.events.flatMap((e) =>
+                      e.eventName === "Executed" ? [e.args.id] : [],
+                    ),
+                  )
+                }
+              />
+              <section className="quests">
+                <b>{score} / 4</b>
+                <h2>Миссии команды</h2>
+                <progress max="4" value={score} />
+                {missions.map(([name, desc, done]) => (
+                  <div key={name} className={done ? "done" : ""}>
+                    <strong>
+                      {done ? "✓" : "◇"}　{name}
+                    </strong>
+                    <p>{desc}</p>
+                  </div>
+                ))}
+                {score === 4 && <strong>✦ Совет экспертов</strong>}
+              </section>
+            </aside>
           </div>
           {panel && (
             <div className="overlay">
