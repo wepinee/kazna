@@ -47,7 +47,14 @@ const labels = {
   Executed: "Исполнение",
   Revoked: "Отзыв подписи",
 };
-async function load(address: Address, account: Address) {
+const categoryNames = [
+  "Прочее",
+  "Дизайн",
+  "Разработка",
+  "Мероприятия",
+  "Оборудование",
+];
+async function load(address: Address, account: Address, categories: boolean) {
   const t = getContract({ address, abi, client: rpc });
   const events = await rpc.getContractEvents({
     address,
@@ -85,7 +92,11 @@ async function load(address: Address, account: Address) {
             : r.deadline <= now
               ? "Просрочена"
               : "";
-        return { ...r, id, signed, status };
+        const categoryName =
+          r.kind === 0 && categories
+            ? categoryNames[await t.read.categoryOf([id])]
+            : undefined;
+        return { ...r, id, signed, status, categoryName };
       }),
   );
   return {
@@ -108,10 +119,12 @@ function App({
   address,
   accounts,
   teamChanges,
+  categories = false,
 }: {
   address: Address;
   accounts: Address[];
   teamChanges?: boolean;
+  categories?: boolean;
 }) {
   const [account, setAccount] = useState(accounts[0]),
     [external, setExternal] = useState(false);
@@ -143,7 +156,7 @@ function App({
             strict: true,
           })
         ).map((e) => e.args.treasury);
-        const result = await load(list[index], account);
+        const result = await load(list[index], account, categories);
         if (live) {
           setVaults(list);
           setData(result);
@@ -159,7 +172,7 @@ function App({
       live = false;
       clearInterval(timer);
     };
-  }, [account, index, tick, address]);
+  }, [account, index, tick, address, categories]);
   useEffect(() => {
     if (!external || !injected) return;
     function reset() {
@@ -245,16 +258,27 @@ function App({
         throw Error("Укажите другой адрес получателя");
       if (changesTeam(kind) && data?.owners.includes(target))
         throw Error("Этот адрес уже входит в состав владельцев");
-      await confirmTx(
-        t.write.propose([
-          kind,
-          target,
-          needsPrevious(kind) ? getAddress(field("previous")) : zeroAddress,
-          value,
-          deadline,
-          field("memo"),
-        ]),
-      );
+      if (kind === 0 && categories) {
+        await confirmTx(
+          t.write.proposePayment([
+            target,
+            value,
+            deadline,
+            field("memo"),
+            Number(field("category")),
+          ]),
+        );
+      } else
+        await confirmTx(
+          t.write.propose([
+            kind,
+            target,
+            needsPrevious(kind) ? getAddress(field("previous")) : zeroAddress,
+            value,
+            deadline,
+            field("memo"),
+          ]),
+        );
     }
     archive(false);
   }
@@ -451,6 +475,9 @@ function App({
                           №{String(r.id + 1n)} · {types[r.kind]}
                         </span>
                         <h2>{r.memo}</h2>
+                        {r.categoryName && (
+                          <small>Категория · {r.categoryName}</small>
+                        )}
                         {changesTeam(r.kind) ? (
                           <>
                             {needsPrevious(r.kind) && (
@@ -643,6 +670,18 @@ function App({
                                   ),
                               )}
                             </datalist>
+                          </label>
+                        )}
+                        {kind === 0 && categories && (
+                          <label>
+                            Категория расхода
+                            <select name="category">
+                              {categoryNames.map((name, index) => (
+                                <option key={name} value={index}>
+                                  {name}
+                                </option>
+                              ))}
+                            </select>
                           </label>
                         )}
                         <label>

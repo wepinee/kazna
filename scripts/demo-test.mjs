@@ -71,6 +71,18 @@ try {
   await switchTo(3);
   await button("＋ Новая заявка").waitFor();
   assert(await button("＋ Новая заявка").isDisabled());
+  await switchTo(0);
+  await propose("Перевод", "Аренда зала");
+  await page.getByLabel("Адрес получателя").fill(candidate);
+  await page
+    .getByLabel("Категория расхода")
+    .selectOption({ label: "Мероприятия" });
+  await page.getByLabel("Сумма в ETH").fill("0.1");
+  await button("Подтвердить").click();
+  await page.getByText("Категория · Мероприятия").waitFor();
+  await page.reload();
+  await page.getByText("Категория · Мероприятия").waitFor();
+  await page.getByText("Категория · Дизайн").waitFor();
   console.log("Demo passed");
 } finally {
   await browser.close();
