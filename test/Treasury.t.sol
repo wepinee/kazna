@@ -33,6 +33,40 @@ contract TreasuryTest {
         t.sign(id);
     }
 
+    function testCategorySurvivesRevocationAndExecution() public {
+        uint256 id = t.proposePayment(d, 5, block.timestamp + 60, "poster", Treasury.Category.Design);
+        require(t.get(id).author == address(this) && t.get(id).votes == 1);
+        second(id);
+        t.revoke(id);
+        vm.expectRevert();
+        t.execute(id);
+        t.sign(id);
+        t.execute(id);
+        require(t.categoryOf(id) == Treasury.Category.Design && d.balance == 5);
+    }
+
+    function testCategoriesIsolatedByRequest() public {
+        uint256 first = pay(1);
+        uint256 other = t.proposePayment(d, 2, block.timestamp + 60, "room", Treasury.Category.Events);
+        t.cancel(other);
+        require(t.categoryOf(first) == Treasury.Category.Other);
+        require(t.categoryOf(other) == Treasury.Category.Events);
+    }
+
+    function testCategorizedPaymentStillHasDailyLimit() public {
+        uint256 id = t.proposePayment(d, 11, block.timestamp + 60, "rent", Treasury.Category.Equipment);
+        second(id);
+        vm.expectRevert();
+        t.execute(id);
+        require(!t.get(id).closed && d.balance == 0);
+    }
+
+    function testOutsiderCannotCategorizePayment() public {
+        vm.expectRevert();
+        vm.prank(d);
+        t.proposePayment(d, 1, block.timestamp + 60, "work", Treasury.Category.Development);
+    }
+
     function testCreation() public {
         require(t.teamList().length == 3 && t.get(pay(1)).votes == 1 && t.approved(0, address(this)));
     }

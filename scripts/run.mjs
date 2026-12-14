@@ -6,7 +6,6 @@ import {
   http,
   parseEther,
   parseEventLogs,
-  zeroAddress,
 } from "viem";
 import { foundry as chain } from "viem/chains";
 import { setTimeout as delay } from "node:timers/promises";
@@ -116,14 +115,13 @@ await mine(
     address: treasury,
     account,
     abi,
-    functionName: "propose",
+    functionName: "proposePayment",
     args: [
-      0,
       accounts[4],
-      zeroAddress,
       parseEther("0.2"),
       BigInt(Math.floor(Date.now() / 1000) + 86400),
       "Дизайн афиши",
+      1,
     ],
   }),
 );
@@ -132,6 +130,7 @@ const network = JSON.stringify({
   address,
   accounts: accounts.slice(0, 5),
   teamChanges: true,
+  categories: true,
 });
 const { createServer } = await import("vite");
 const server = await createServer({

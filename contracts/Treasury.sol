@@ -2,6 +2,15 @@
 pragma solidity 0.8.28;
 
 contract Treasury {
+    enum Category {
+        Other,
+        Design,
+        Development,
+        Events,
+        Equipment
+    }
+    mapping(uint256 => Category) public categoryOf;
+
     enum Kind {
         Payment,
         Replace,
@@ -69,8 +78,16 @@ contract Treasury {
         _;
     }
 
-    function propose(Kind kind, address target, address previous, uint256 value, uint256 deadline, string calldata memo)
+    function proposePayment(address target, uint256 value, uint256 deadline, string calldata memo, Category category)
         external
+        returns (uint256 id)
+    {
+        id = propose(Kind.Payment, target, address(0), value, deadline, memo);
+        categoryOf[id] = category;
+    }
+
+    function propose(Kind kind, address target, address previous, uint256 value, uint256 deadline, string calldata memo)
+        public
         returns (uint256 id)
     {
         require(member[msg.sender] && deadline > block.timestamp && bytes(memo).length > 0 && bytes(memo).length <= 256);
