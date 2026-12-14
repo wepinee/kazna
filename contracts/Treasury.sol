@@ -6,7 +6,9 @@ contract Treasury {
         Payment,
         Replace,
         Threshold,
-        Limit
+        Limit,
+        AddOwner,
+        RemoveOwner
     }
 
     struct Request {
@@ -73,9 +75,12 @@ contract Treasury {
     {
         require(member[msg.sender] && deadline > block.timestamp && bytes(memo).length > 0 && bytes(memo).length <= 256);
         if (kind == Kind.Payment) require(value > 0 && target != address(0) && target != address(this));
-        if (kind == Kind.Replace) {
-            require(member[previous] && !member[target] && target != address(0) && target != address(this));
+        if (kind == Kind.Replace || kind == Kind.AddOwner) {
+            require(!member[target] && target != address(0) && target != address(this));
         }
+        if (kind == Kind.Replace || kind == Kind.RemoveOwner) require(member[previous]);
+        if (kind == Kind.AddOwner) require(owners.length < 20);
+        if (kind == Kind.RemoveOwner) require(owners.length > threshold);
         if (kind == Kind.Threshold) require(value >= 2 && value <= owners.length);
         id = requests.length;
         requests.push(Request(kind, msg.sender, target, previous, value, deadline, epoch, 1, false, memo));
@@ -119,11 +124,21 @@ contract Treasury {
         }
         // A new policy invalidates every outstanding vote under the old one.
         epoch++;
-        if (r.kind == Kind.Replace) {
-            member[r.previous] = false;
+        if (r.kind == Kind.AddOwner) {
+            owners.push(r.target);
             member[r.target] = true;
+        } else if (r.kind == Kind.Replace || r.kind == Kind.RemoveOwner) {
+            member[r.previous] = false;
             for (uint256 i; i < owners.length; i++) {
-                if (owners[i] == r.previous) owners[i] = r.target;
+                if (owners[i] != r.previous) continue;
+                if (r.kind == Kind.Replace) {
+                    owners[i] = r.target;
+                    member[r.target] = true;
+                } else {
+                    owners[i] = owners[owners.length - 1];
+                    owners.pop();
+                }
+                break;
             }
         } else if (r.kind == Kind.Threshold) {
             threshold = r.value;
