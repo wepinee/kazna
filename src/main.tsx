@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import Spending from "./Spending";
 import Analytics from "./Analytics";
+import Plan from "./Plan";
 import {
   type Address,
   type EIP1193Provider,
@@ -229,7 +230,8 @@ function App({
   const draftValue = /^\d+([.,]\d{1,18})?$/.test(inputValue.trim())
     ? amount(inputValue.trim())
     : 0n;
-  const [analytics, setAnalytics] = useState(dashboard);
+  const [screen, setScreen] = useState(dashboard ? "Аналитика" : "Обзор");
+  const analytics = screen === "Аналитика";
   const [query, search] = useState("");
   const [eventType, filterEvents] = useState("");
   const wallet = createWalletClient({
@@ -532,18 +534,15 @@ function App({
         <fieldset disabled={busy}>
           <nav className="workspace">
             <div className="switcher">
-              <button
-                aria-pressed={!analytics}
-                onClick={() => setAnalytics(false)}
-              >
-                Обзор
-              </button>
-              <button
-                aria-pressed={analytics}
-                onClick={() => setAnalytics(true)}
-              >
-                Аналитика
-              </button>
+              {["Обзор", "План", "Аналитика"].map((name) => (
+                <button
+                  key={name}
+                  aria-pressed={screen === name}
+                  onClick={() => setScreen(name)}
+                >
+                  {name}
+                </button>
+              ))}
             </div>
             <select
               aria-label="Казна"
@@ -573,7 +572,17 @@ function App({
               vault={vault}
             />
           )}
-          <div className="grid" hidden={analytics}>
+          {screen === "План" && (
+            <Plan
+              key={vault}
+              data={d}
+              onOverview={() => {
+                setTab("Заявки");
+                setScreen("Обзор");
+              }}
+            />
+          )}
+          <div className="grid" hidden={screen !== "Обзор"}>
             <section className="hero">
               <svg className="seal" viewBox="0 0 220 176" aria-hidden="true">
                 <defs>
@@ -675,7 +684,7 @@ function App({
               </details>
             </section>
           </div>
-          <div className="grid" hidden={analytics}>
+          <div className="grid" hidden={screen !== "Обзор"}>
             <article>
               <nav>
                 {["Заявки", "Ждут меня", "История"].map((x) => (

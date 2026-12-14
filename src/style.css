@@ -82,6 +82,162 @@ button:disabled {
   background: #5645d8;
   border-color: transparent;
 }
+.plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.plan-actions button {
+  padding: 8px 12px;
+  font-size: 14px;
+}
+.plan-item {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) minmax(92px, 32%);
+  gap: 12px;
+  align-items: center;
+  padding: 16px;
+  margin: 10px 0 0;
+  border-radius: 16px;
+  border: 1px solid #e1e6ef;
+  cursor: pointer;
+}
+.plan-item:hover {
+  border-color: #b1a9f0;
+}
+.plan-item:has(:checked) {
+  border-color: #7262da;
+  background: #f6f5ff;
+}
+.plan-item input {
+  width: 20px;
+  height: 20px;
+  accent-color: #5948d5;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.plan-item h3 {
+  margin: 4px 0;
+  font-size: 17px;
+}
+.plan-item span {
+  font-size: 13px;
+  margin: 0;
+  display: block;
+}
+.plan-item div:last-child {
+  text-align: right;
+}
+.plan-item strong {
+  display: block;
+  font-size: 18px;
+  margin-bottom: 6px;
+}
+.plan-item .quorum {
+  color: #08624e;
+  font-weight: 600;
+}
+.estimate h2 {
+  font-size: 32px;
+  margin: 6px 0 16px;
+}
+.estimate dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  font-size: 14px;
+}
+.estimate dt {
+  color: #606c83;
+}
+.estimate dd {
+  text-align: right;
+  font-weight: 600;
+  margin: 0;
+}
+.estimate dt:nth-of-type(3),
+.estimate dd:nth-of-type(3) {
+  border-top: 1px solid #e1e6ef;
+  padding-top: 12px;
+}
+.estimate dt:nth-of-type(-n + 2)::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: #5843ce;
+  margin-right: 6px;
+}
+.estimate dt:nth-of-type(2)::before {
+  background: #aaa0f4;
+}
+.plan-meter {
+  display: flex;
+  position: relative;
+  background: #efeff7;
+  border-radius: 6px;
+  height: 12px;
+}
+.plan-meter i {
+  background: #5843ce;
+  border-radius: 6px 0 0 6px;
+}
+.plan-meter i + i {
+  background: #aaa0f4;
+  border-radius: 0 6px 6px 0;
+}
+.plan-meter em {
+  position: absolute;
+  height: 22px;
+  top: -5px;
+  border-left: 3px solid #a22643;
+}
+.result {
+  border-radius: 14px;
+  background: #ebf9f4;
+  color: #08624e;
+  padding: 14px;
+}
+.result.over {
+  color: #97263d;
+  background: #fff0ed;
+}
+.result p {
+  margin: 4px 0 0;
+  color: inherit;
+}
+.estimate > p {
+  font-size: 13px;
+  margin: 12px 0 0;
+}
+@media (max-width: 520px) {
+  .plan section {
+    padding: 14px;
+  }
+  .plan-item {
+    grid-template-columns: 18px minmax(0, 1fr);
+    padding: 12px;
+  }
+  .plan-item div:last-child {
+    grid-column: 2;
+    text-align: left;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .plan-item strong {
+    font-size: 15px;
+    margin: 0;
+  }
+  .plan-actions button {
+    padding: 6px 8px;
+    font-size: 13px;
+  }
+}
 .grid[hidden] {
   display: none;
 }

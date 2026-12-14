@@ -61,4 +61,20 @@ export async function seedWeek({
     "Дизайн афиши",
     1,
   ]);
+  await write(account, "proposePayment", [
+    accounts[3],
+    parseEther("0.64"),
+    BigInt(now + 172800),
+    "Монтаж сцены",
+    3,
+  ]);
+  await write(second, "sign", [BigInt(rows.length + 1)]);
+  await write(second, "proposePayment", [
+    accounts[4],
+    parseEther("0.44"),
+    BigInt(now + 259200),
+    "Звуковое оборудование",
+    4,
+  ]);
+  await write(account, "sign", [BigInt(rows.length + 2)]);
 }

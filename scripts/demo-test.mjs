@@ -25,6 +25,14 @@ try {
   const progress = async (n) =>
     achievements.getByText(n + " / 4", { exact: true }).waitFor();
   await progress(1);
+  const plan = page.getByRole("region", { name: "Итог плана" });
+  await button("План").click();
+  await button("Выбрать все").click();
+  await plan.getByText("Останется доступно 0.8 ETH").waitFor();
+  assert(await button("Только с кворумом").isDisabled());
+  await button("Очистить").click();
+  await plan.getByText("Останется доступно 1 ETH").waitFor();
+  await button("К заявкам →").click();
   const inbox = button("Ждут меня");
   await inbox.click();
   await page.getByText(/Нет заявок, которым нужна/).waitFor();
@@ -42,6 +50,10 @@ try {
   await button("Заявки").click();
   await button("Подписать").click();
   await page.getByText("Можно исполнить").waitFor();
+  await button("План").click();
+  await button("Только с кворумом").click();
+  await plan.getByText("Останется доступно 0.8 ETH").waitFor();
+  await button("Обзор").click();
   await page.getByText("Кто подписал", { exact: true }).click();
   assert.equal(await page.locator(".signers strong").count(), 2);
   await progress(1);
@@ -54,6 +66,9 @@ try {
   await button("Подписать").click();
   await button("Исполнить").click();
   await page.getByText("Исполнена", { exact: true }).waitFor();
+  await button("План").click();
+  await page.getByText(/Открытых платежей пока нет/).waitFor();
+  await button("Обзор").click();
   await progress(2);
   await button("Команда").click();
   await achievements.getByText("Миссии команды").waitFor();
@@ -167,6 +182,22 @@ try {
   await progress(2);
   await page.getByText("Категория · Мероприятия").waitFor();
   await page.getByText("Категория · Дизайн").waitFor();
+  await propose("Перевод", "Печать");
+  await page.getByLabel("Адрес получателя").fill(candidate);
+  await page.getByLabel("Сумма в ETH").fill("0.8");
+  await button("Подтвердить").click();
+  await page.getByRole("heading", { name: "Печать" }).waitFor();
+  await button("План").click();
+  await button("Выбрать все").click();
+  await plan.getByText("Не хватает 0.1 ETH").waitFor();
+  await page.getByRole("checkbox", { name: "Аренда зала" }).uncheck();
+  await plan.getByText("Останется доступно 0 ETH").waitFor();
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await button("Обзор").click();
   await button("＋ Новая казна").click();
   await button("Подтвердить").click();
   await progress(0);
