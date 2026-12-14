@@ -151,6 +151,70 @@ contract TreasuryTest {
         t.execute(0);
     }
 
+    function testNewOwnerNeedsQuorumAndCanVoteAfterwards() public {
+        uint256 id = t.propose(Treasury.Kind.AddOwner, d, address(0), 0, block.timestamp + 1, "join");
+        vm.expectRevert();
+        t.execute(id);
+        vm.expectRevert();
+        vm.prank(d);
+        t.sign(id);
+        second(id);
+        t.execute(id);
+        require(t.teamList().length == 4 && t.owners(3) == d && t.member(d));
+        uint256 payment = pay(1);
+        vm.prank(d);
+        t.sign(payment);
+        t.execute(payment);
+    }
+
+    function testRemoveInvalidatesPendingVotes() public {
+        pay(1);
+        second(0);
+        change(Treasury.Kind.RemoveOwner, 0);
+        require(!t.member(b) && t.teamList().length == 2 && t.owners(1) == c);
+        require(t.threshold() == 2 && t.member(c) && t.member(address(this)));
+        vm.expectRevert();
+        t.execute(0);
+        uint256 id = pay(1);
+        vm.expectRevert();
+        second(id);
+        vm.prank(c);
+        t.sign(id);
+        t.execute(id);
+    }
+
+    function testRemoveLastOwner() public {
+        t.propose(Treasury.Kind.RemoveOwner, address(0), c, 0, block.timestamp + 1, "leave");
+        second(0);
+        t.execute(0);
+        require(!t.member(c) && t.owners(1) == b && t.teamList().length == 2);
+    }
+
+    function testCannotRemoveBelowQuorum() public {
+        change(Treasury.Kind.Threshold, 3);
+        vm.expectRevert();
+        t.propose(Treasury.Kind.RemoveOwner, address(0), b, 0, block.timestamp + 1, "leave");
+    }
+
+    function testCannotAddExistingOwner() public {
+        vm.expectRevert();
+        t.propose(Treasury.Kind.AddOwner, b, address(0), 0, block.timestamp + 1, "join");
+    }
+
+    function testCannotRemoveOutsider() public {
+        vm.expectRevert();
+        t.propose(Treasury.Kind.RemoveOwner, address(0), d, 0, block.timestamp + 1, "leave");
+    }
+
+    function testTeamSizeLimit() public {
+        for (uint160 i = 100; i < 117; i++) {
+            team.push(address(i));
+        }
+        t = new Treasury(team, 2, 0);
+        vm.expectRevert();
+        t.propose(Treasury.Kind.AddOwner, d, address(0), 0, block.timestamp + 1, "join");
+    }
+
     function testNewThreshold() public {
         change(Treasury.Kind.Threshold, 3);
         require(t.threshold() == 3);

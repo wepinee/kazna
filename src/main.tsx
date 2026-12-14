@@ -17,7 +17,11 @@ import { foundry as chain } from "viem/chains";
 import { abi, factory } from "./abi";
 import "./style.css";
 
-const transport = http("http://127.0.0.1:8545", { retryCount: 0 });
+const preview = import.meta.env.VITE_PREVIEW === true;
+const transport = http(
+  preview ? "http://127.0.0.1:8546" : "http://127.0.0.1:8545",
+  { retryCount: 0 },
+);
 const rpc = createPublicClient({ chain, transport });
 const injected = (window as Window & { ethereum?: EIP1193Provider }).ethereum;
 const short = (a: string) => a.slice(0, 6) + "…" + a.slice(-4);
@@ -27,7 +31,14 @@ const types = [
   "Замена владельца",
   "Порог подписей",
   "Лимит на день",
+  "Добавление владельца",
+  "Исключение владельца",
 ];
+const ADD = 4,
+  REMOVE = 5;
+const needsTarget = (kind: number) => kind < 2 || kind === ADD;
+const needsPrevious = (kind: number) => kind === 1 || kind === REMOVE;
+const changesTeam = (kind: number) => needsPrevious(kind) || kind === ADD;
 const labels = {
   Deposit: "Пополнение",
   Signed: "Подпись",
@@ -93,7 +104,15 @@ function amount(s: string) {
   if (!/^\d+([.,]\d{1,18})?$/.test(s)) throw Error("Проверьте сумму в ETH");
   return parseEther(s.replace(",", "."));
 }
-function App({ address, accounts }: { address: Address; accounts: Address[] }) {
+function App({
+  address,
+  accounts,
+  teamChanges,
+}: {
+  address: Address;
+  accounts: Address[];
+  teamChanges?: boolean;
+}) {
   const [account, setAccount] = useState(accounts[0]),
     [external, setExternal] = useState(false);
   const [vaults, setVaults] = useState<Address[]>([]),
@@ -211,20 +230,26 @@ function App({ address, accounts }: { address: Address; accounts: Address[] }) {
         wallet.sendTransaction({ to: vault, value: amount(field("value")) }),
       );
     } else {
-      const value =
-        kind === 1
-          ? 0n
-          : kind === 2
-            ? BigInt(field("value"))
-            : amount(field("value"));
+      const value = changesTeam(kind)
+        ? 0n
+        : kind === 2
+          ? BigInt(field("value"))
+          : amount(field("value"));
       const deadline = BigInt(
         Math.floor(Date.now() / 1000) + Number(field("minutes")) * 60,
       );
+      const target = needsTarget(kind)
+        ? getAddress(field("target"))
+        : zeroAddress;
+      if (needsTarget(kind) && (target === zeroAddress || target === vault))
+        throw Error("Укажите другой адрес получателя");
+      if (changesTeam(kind) && data?.owners.includes(target))
+        throw Error("Этот адрес уже входит в состав владельцев");
       await confirmTx(
         t.write.propose([
           kind,
-          kind < 2 ? getAddress(field("target")) : zeroAddress,
-          kind === 1 ? getAddress(field("previous")) : zeroAddress,
+          target,
+          needsPrevious(kind) ? getAddress(field("previous")) : zeroAddress,
           value,
           deadline,
           field("memo"),
@@ -236,6 +261,14 @@ function App({ address, accounts }: { address: Address; accounts: Address[] }) {
   const d =
     data?.address === vault && data?.account === account ? data : undefined;
   const member = d?.owners.includes(getAddress(account));
+  const blocked =
+    panel === "Новая заявка" &&
+    d &&
+    (kind === REMOVE && BigInt(d.owners.length) <= d.threshold
+      ? "Исключение сделает порог недостижимым. Предложите замену владельца или сначала измените порог."
+      : kind === ADD && d.owners.length >= 20
+        ? "В казне уже 20 владельцев. Можно предложить замену."
+        : "");
   const missions = [
     [
       "Общее дело",
@@ -289,9 +322,13 @@ function App({ address, accounts }: { address: Address; accounts: Address[] }) {
             </option>
           ))}
         </select>
-        <button disabled={busy} onClick={() => perform(connect)}>
-          MetaMask
-        </button>
+        {preview ? (
+          <small>Тестовая сеть · 8546</small>
+        ) : (
+          <button disabled={busy} onClick={() => perform(connect)}>
+            MetaMask
+          </button>
+        )}
       </header>
       {error && (
         <p role="alert">
@@ -414,14 +451,21 @@ function App({ address, accounts }: { address: Address; accounts: Address[] }) {
                           №{String(r.id + 1n)} · {types[r.kind]}
                         </span>
                         <h2>{r.memo}</h2>
-                        <strong>
-                          {r.kind === 2
-                            ? String(r.value) + " подписей"
-                            : r.kind === 1
-                              ? short(r.previous) + " →"
+                        {changesTeam(r.kind) ? (
+                          <>
+                            {needsPrevious(r.kind) && (
+                              <p>Выходит　{r.previous}</p>
+                            )}
+                            {needsTarget(r.kind) && <p>Входит　{r.target}</p>}
+                          </>
+                        ) : (
+                          <strong>
+                            {r.kind === 2
+                              ? String(r.value) + " подписей"
                               : money(r.value)}
-                        </strong>
-                        {r.kind < 2 && <p>Кому　{r.target}</p>}
+                          </strong>
+                        )}
+                        {r.kind === 0 && <p>Кому　{r.target}</p>}
                         <p>
                           Автор　{short(r.author)} · до{" "}
                           {new Date(Number(r.deadline) * 1000).toLocaleString(
@@ -547,20 +591,31 @@ function App({ address, accounts }: { address: Address; accounts: Address[] }) {
                           value={kind}
                           onChange={(e) => setKind(+e.target.value)}
                         >
-                          {types.map((x, i) => (
-                            <option key={x} value={i}>
-                              {x}
-                            </option>
-                          ))}
+                          {types
+                            .slice(0, teamChanges ? types.length : ADD)
+                            .map((x, i) => (
+                              <option key={x} value={i}>
+                                {x}
+                              </option>
+                            ))}
                         </select>
                         {kind !== 0 && (
                           <p>
                             После исполнения все открытые заявки утратят силу.
                           </p>
                         )}
-                        {kind === 1 && (
+                        {blocked && <p role="alert">{blocked}</p>}
+                        {!blocked && (kind === ADD || kind === REMOVE) && (
+                          <p>
+                            Порог после голосования — {String(d.threshold)} из{" "}
+                            {d.owners.length + (kind === ADD ? 1 : -1)}
+                          </p>
+                        )}
+                        {needsPrevious(kind) && (
                           <label>
-                            Кого заменить
+                            {kind === REMOVE
+                              ? "Кого исключить"
+                              : "Кого заменить"}
                             <select name="previous">
                               {d.owners.map((x) => (
                                 <option key={x}>{x}</option>
@@ -568,10 +623,26 @@ function App({ address, accounts }: { address: Address; accounts: Address[] }) {
                             </select>
                           </label>
                         )}
-                        {kind < 2 && (
+                        {needsTarget(kind) && (
                           <label>
-                            Новый адрес
-                            <input required name="target" placeholder="0x…" />
+                            {kind === 0 ? "Адрес получателя" : "Новый адрес"}
+                            <input
+                              key={kind}
+                              required
+                              name="target"
+                              placeholder="0x…"
+                              list="demo-addresses"
+                            />
+                            <datalist id="demo-addresses">
+                              {accounts.map(
+                                (a, i) =>
+                                  (kind === 0 || !d.owners.includes(a)) && (
+                                    <option key={a} value={a}>
+                                      Демо {i + 1}
+                                    </option>
+                                  ),
+                              )}
+                            </datalist>
                           </label>
                         )}
                         <label>
@@ -590,7 +661,7 @@ function App({ address, accounts }: { address: Address; accounts: Address[] }) {
                         </label>
                       </>
                     )}
-                    {(panel === "Пополнение" || kind !== 1) && (
+                    {(panel === "Пополнение" || !changesTeam(kind)) && (
                       <label>
                         {panel === "Пополнение" || kind === 0
                           ? "Сумма в ETH"
@@ -602,7 +673,9 @@ function App({ address, accounts }: { address: Address; accounts: Address[] }) {
                     )}
                   </>
                 )}
-                <button className="primary">Подтвердить</button>{" "}
+                <button className="primary" disabled={!!blocked}>
+                  Подтвердить
+                </button>{" "}
                 <button
                   type="button"
                   onClick={() => {
