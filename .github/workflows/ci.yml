@@ -30,6 +30,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - name: Проверить модули JavaScript
+        run: |
+          shopt -s nullglob
+          tests=(scripts/*.test.mjs)
+          if (( ${#tests[@]} )); then node --test "${tests[@]}"; fi
+        shell: bash
       - run: npm run build
       - name: Test two signers on Anvil
         run: |

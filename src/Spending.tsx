@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { formatEther, type Address } from "viem";
 
-type Payment = {
+export type Payment = {
   id: bigint;
   target: Address;
   kind: number;
@@ -18,9 +18,11 @@ const colors = ["#5949d9", "#007d70", "#b8492e", "#4276b2", "#a55791"];
 export default function Spending({
   requests,
   executed,
+  expanded = false,
 }: {
   requests: Payment[];
   executed: Set<bigint>;
+  expanded?: boolean;
 }) {
   const [byRecipient, setByRecipient] = useState(false);
   const payments = requests.filter((r) => r.kind === 0 && executed.has(r.id));
@@ -43,7 +45,7 @@ export default function Spending({
   })).sort((a, b) => (a.value === b.value ? 0 : a.value > b.value ? -1 : 1));
   return (
     <section className="spending" aria-label="Аналитика расходов">
-      <details>
+      <details open={expanded}>
         <summary>
           Расходы команды <strong>{eth(total)}</strong>
         </summary>
@@ -55,8 +57,8 @@ export default function Spending({
         ) : (
           <>
             <p>
-              Исполнено переводов за всё время — {payments.length}. Пополнения и
-              изменения правил исключены.
+              Исполнено переводов {expanded ? "за период" : "за всё время"} —{" "}
+              {payments.length}. Пополнения и изменения правил исключены.
             </p>
             {categories ? (
               <div className="grouping">

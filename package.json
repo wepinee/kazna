@@ -4,8 +4,9 @@
   "scripts": {
     "test": "node scripts/run.mjs test",
     "dev": "node scripts/run.mjs dev",
+    "dashboard": "node scripts/run.mjs dashboard",
     "build": "node scripts/run.mjs build",
-    "check": "prettier --check src/main.tsx src/Spending.tsx src/style.css scripts/*.mjs",
+    "check": "prettier --check src/*.tsx src/style.css scripts/*.mjs",
     "preview": "node scripts/run.mjs preview"
   },
   "type": "module",

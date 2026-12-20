@@ -45,9 +45,11 @@ if (mode === "build") {
   run(process.execPath, "node_modules/vite/bin/vite.js", "build");
   process.exit(0);
 }
-const preview = mode === "preview";
-const port = preview ? 5174 : 5173;
-const rpcPort = preview ? 8546 : 8545;
+const dashboard = mode === "dashboard";
+const preview = mode === "preview" || dashboard;
+const port = dashboard ? 5178 : preview ? 5174 : 5173;
+const rpcPort = dashboard ? 8550 : preview ? 8546 : 8545;
+const now = Math.floor(Date.now() / 1000);
 const rpc = "http://127.0.0.1:" + rpcPort;
 const transport = http(rpc, { retryCount: 0 });
 const client = createPublicClient({ chain, transport });
@@ -57,6 +59,7 @@ const node = spawn(
   bin("anvil"),
   [
     "--silent",
+    ...(dashboard ? ["--timestamp", String(now - 8 * 86400)] : []),
     "--port",
     String(rpcPort),
     "--host",
@@ -103,28 +106,33 @@ const receipt = await mine(
 );
 const treasury = parseEventLogs({ abi: factory, logs: receipt.logs })[0].args
   .treasury;
-await mine(
-  await wallet.sendTransaction({
-    account,
-    to: treasury,
-    value: parseEther("1"),
-  }),
-);
-await mine(
-  await wallet.writeContract({
-    address: treasury,
-    account,
-    abi,
-    functionName: "proposePayment",
-    args: [
-      accounts[4],
-      parseEther("0.2"),
-      BigInt(Math.floor(Date.now() / 1000) + 86400),
-      "Дизайн афиши",
-      1,
-    ],
-  }),
-);
+if (dashboard) {
+  const { seedWeek } = await import("./seed-week.mjs");
+  await seedWeek({ client, wallet, mine, accounts, treasury, abi, now });
+} else {
+  await mine(
+    await wallet.sendTransaction({
+      account,
+      to: treasury,
+      value: parseEther("1"),
+    }),
+  );
+  await mine(
+    await wallet.writeContract({
+      address: treasury,
+      account,
+      abi,
+      functionName: "proposePayment",
+      args: [
+        accounts[4],
+        parseEther("0.2"),
+        BigInt(Math.floor(Date.now() / 1000) + 86400),
+        "Дизайн афиши",
+        1,
+      ],
+    }),
+  );
+}
 console.log("Казна", treasury);
 const network = JSON.stringify({
   address,
@@ -134,8 +142,11 @@ const network = JSON.stringify({
 });
 const { createServer } = await import("vite");
 const server = await createServer({
-  cacheDir: preview ? ".tools/preview-cache" : undefined,
-  define: { "import.meta.env.VITE_PREVIEW": JSON.stringify(preview) },
+  cacheDir: preview ? ".tools/" + mode + "-cache" : undefined,
+  define: {
+    "import.meta.env.VITE_PREVIEW": JSON.stringify(preview),
+    "import.meta.env.VITE_DASHBOARD": JSON.stringify(dashboard),
+  },
   plugins: [
     {
       name: "local-network",
