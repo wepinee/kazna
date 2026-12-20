@@ -9,3 +9,5 @@ src/abi.ts
 *.log
 
 public/network.json
+coverage-html/
+coverage/
