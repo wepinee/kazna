@@ -1,5 +1,7 @@
 # Казна
 
+[Чек-лист к экзамену](docs/checklist.md) · [Сценарий защиты и отчёты](docs/defense.md)
+
 [![CI](https://github.com/wepinee/kazna/actions/workflows/ci.yml/badge.svg)](https://github.com/wepinee/kazna/actions/workflows/ci.yml)
 
 Учебный кошелёк с порогом подписей для локальной сети Anvil. Все суммы демонстрационные. Аккаунты Anvil разблокированы, любой локальный участник может переключать роли. Не используйте реальные средства и не открывайте RPC в интернет.
