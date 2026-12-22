@@ -27,6 +27,54 @@ try {
   const progress = async (n) =>
     achievements.getByText(n + " / 4", { exact: true }).waitFor();
   await progress(1);
+  const practice = page.getByRole("region", { name: "Практика" });
+  const choose = (name) => practice.getByRole("button", { name }).click();
+  const before = await page.locator("h1").innerText();
+  await page.setViewportSize({ width: 360, height: 800 });
+  await button("Практика").click();
+  for (const retry of [true, false]) {
+    if (retry) {
+      await choose("Провести перевод");
+      await practice.getByText(/Осталась только подпись/).waitFor();
+    }
+    await choose(retry ? "Участник 3" : "Участник 2");
+    await choose("Провести перевод");
+    await choose("Следующая задача");
+    await choose("Монтаж сцены");
+    if (retry) {
+      await choose("Проверить сумму");
+      await practice.getByText(/распределить ещё 0,20 ETH/).waitFor();
+      await choose("Звуковое оборудование");
+      await choose("Проверить сумму");
+      await practice.getByText(/Превышение на 0,24 ETH/).waitFor();
+      await choose("Звуковое оборудование");
+    }
+    await choose("Дизайн афиши");
+    await choose("Проверить сумму");
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await choose("Следующая задача");
+    if (retry) {
+      await choose("Повысить лимит");
+      await practice.getByText(/аннулировала открытую заявку/).waitFor();
+      await choose("Повторить задачу");
+    }
+    await choose("Провести платёж");
+    await choose("Повысить лимит");
+    await choose("Показать результат");
+    await practice
+      .getByText(retry ? /Ошибок за раунд — 4/ : /с первой попытки/)
+      .waitFor();
+    if (retry) await choose("Пройти ещё раз");
+  }
+  await button("Обзор").click();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  assert.equal(await page.locator("h1").innerText(), before);
+  assert.equal(await page.locator(".signers strong").count(), 1);
+  await progress(1);
   const plan = page.getByRole("region", { name: "Итог плана" });
   await button("План").click();
   await button("Выбрать все").click();

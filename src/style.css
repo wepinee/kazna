@@ -925,3 +925,83 @@ details.notices {
   padding: 0;
   accent-color: #5645d8;
 }
+
+.exercise h2 {
+  font-size: clamp(24px, 3vw, 32px);
+  letter-spacing: -0.8px;
+}
+.exercise > p {
+  max-width: 62ch;
+  font-size: 16px;
+  color: #485371;
+  margin-bottom: 24px;
+}
+.exercise .choice {
+  width: 100%;
+  display: flex;
+  text-align: left;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px 14px;
+  padding: 14px;
+  margin: 10px 0 0;
+}
+.exercise .choice span {
+  margin: 0;
+}
+.exercise .choice[aria-pressed="true"] {
+  border-color: #7866e9;
+  background: #f3f1ff;
+}
+.exercise .choice[aria-pressed="true"] span {
+  color: #4936c4;
+}
+.exercise .choice:disabled {
+  opacity: 1;
+  color: #485371;
+}
+.exercise .primary {
+  display: block;
+  margin-top: 20px;
+}
+.answer:not(:empty) {
+  padding: 14px;
+  margin: 16px 0;
+  border-radius: 12px;
+  color: #863712;
+  background: #fff2df;
+}
+.answer.correct {
+  color: #076447;
+  background: #dff8ef;
+}
+.course {
+  background: linear-gradient(130deg, #1b1945, #433490);
+  color: white;
+}
+.course > div {
+  padding: 12px 0;
+  border-bottom: 1px solid #ffffff30;
+}
+.course i {
+  margin-right: 10px;
+  color: #a2f5cc;
+  font-weight: 700;
+}
+.course [aria-current] {
+  font-weight: 700;
+  color: #a2f5cc;
+}
+.course p {
+  color: #e4e6ff;
+}
+.course progress::-webkit-progress-value {
+  background: #77dcbb;
+}
+@media (max-width: 430px) {
+  .workspace .switcher button {
+    padding: 9px 4px;
+    font-size: 13px;
+  }
+}

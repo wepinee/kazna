@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import Spending from "./Spending";
 import Analytics from "./Analytics";
 import Plan from "./Plan";
+import Practice from "./Practice";
 import { Countdown, Notifications, VoteHistory, updateVotes } from "./Activity";
 import {
   type Address,
@@ -555,7 +556,7 @@ function App({
         <fieldset disabled={busy}>
           <nav className="workspace">
             <div className="switcher">
-              {["Обзор", "План", "Аналитика"].map((name) => (
+              {["Обзор", "План", "Аналитика", "Практика"].map((name) => (
                 <button
                   key={name}
                   aria-pressed={screen === name}
@@ -566,6 +567,7 @@ function App({
               ))}
             </div>
             <select
+              hidden={screen === "Практика"}
               aria-label="Казна"
               value={index}
               onChange={(e) => {
@@ -580,14 +582,22 @@ function App({
                 </option>
               ))}
             </select>
-            <button onClick={() => show("Новая казна")}>＋ Новая казна</button>
+            <button
+              hidden={screen === "Практика"}
+              onClick={() => show("Новая казна")}
+            >
+              ＋ Новая казна
+            </button>
           </nav>
-          <Notifications
-            key={vault + account}
-            data={d}
-            now={now}
-            onHistory={showHistory}
-          />
+          <Practice active={screen === "Практика"} />
+          {screen !== "Практика" && (
+            <Notifications
+              key={vault + account}
+              data={d}
+              now={now}
+              onHistory={showHistory}
+            />
+          )}
           {analytics && !d.movements && (
             <p role="status">Загружаем даты операций…</p>
           )}
