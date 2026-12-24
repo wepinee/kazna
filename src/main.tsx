@@ -3,10 +3,12 @@ import { createRoot } from "react-dom/client";
 import Spending from "./Spending";
 import Analytics from "./Analytics";
 import Plan from "./Plan";
+import Practice from "./Practice";
 import { Countdown, Notifications, VoteHistory, updateVotes } from "./Activity";
 import {
   type Address,
   type EIP1193Provider,
+  UserRejectedRequestError,
   createPublicClient,
   createWalletClient,
   http,
@@ -37,7 +39,8 @@ async function blockDay(hash: Address) {
   daysByHash.set(hash, day);
   return day;
 }
-const injected = (window as Window & { ethereum?: EIP1193Provider }).ethereum;
+const getProvider = () =>
+  (window as Window & { ethereum?: EIP1193Provider }).ethereum;
 const short = (a: string) => a.slice(0, 6) + "…" + a.slice(-4);
 const money = (n: bigint) => formatEther(n) + " ETH";
 const types = [
@@ -214,7 +217,7 @@ function App({
   categories?: boolean;
 }) {
   const [account, setAccount] = useState(accounts[0]),
-    [external, setExternal] = useState(false);
+    [provider, setProvider] = useState<EIP1193Provider>();
   const [vaults, setVaults] = useState<Address[]>([]),
     [index, select] = useState(0);
   const vault = vaults[index];
@@ -242,7 +245,7 @@ function App({
   const wallet = createWalletClient({
     chain,
     account,
-    transport: external && injected ? custom(injected) : transport,
+    transport: provider ? custom(provider) : transport,
   });
   useEffect(() => {
     let live = true;
@@ -280,19 +283,24 @@ function App({
     };
   }, [account, index, tick, address, categories, analytics]);
   useEffect(() => {
-    if (!external || !injected) return;
+    if (!provider) return;
     function reset() {
-      setExternal(false);
+      setProvider(undefined);
       setAccount(accounts[0]);
       show("");
+      fail(
+        "Связь с кошельком сброшена. Выбран Демо 1. Подключите MetaMask заново.",
+      );
     }
-    injected.on("accountsChanged", reset);
-    injected.on("chainChanged", reset);
+    provider.on("accountsChanged", reset);
+    provider.on("chainChanged", reset);
+    provider.on("disconnect", reset);
     return () => {
-      injected.removeListener("accountsChanged", reset);
-      injected.removeListener("chainChanged", reset);
+      provider.removeListener("accountsChanged", reset);
+      provider.removeListener("chainChanged", reset);
+      provider.removeListener("disconnect", reset);
     };
-  }, [external, accounts]);
+  }, [provider, accounts]);
   async function perform(task: () => Promise<void>) {
     wait(true);
     fail("");
@@ -302,22 +310,35 @@ function App({
       refresh((n) => n + 1);
     } catch (e) {
       fail(
-        e instanceof Error ? e.message.split("\n")[0] : "Операция отклонена",
+        e instanceof UserRejectedRequestError
+          ? "Запрос отклонён в кошельке."
+          : e instanceof Error
+            ? e.message.split("\n")[0]
+            : "Операция отклонена",
       );
     } finally {
       wait(false);
     }
   }
   async function connect() {
+    const injected = getProvider();
     if (!injected)
       throw Error(
         "Для подключения установите MetaMask или выберите участника демо.",
       );
     const w = createWalletClient({ chain, transport: custom(injected) });
-    if ((await w.getChainId()) !== 31337)
-      throw Error("Выберите локальную сеть Anvil 31337 в MetaMask.");
-    setAccount(getAddress((await w.requestAddresses())[0]));
-    setExternal(true);
+    async function checkChain() {
+      if ((await w.getChainId()) !== chain.id)
+        throw Error("Выберите локальную сеть Anvil 31337 в MetaMask.");
+    }
+    await checkChain();
+    const [selected] = await w.requestAddresses();
+    if (!selected)
+      throw Error("Кошелёк не предоставил адрес. Выберите аккаунт в MetaMask.");
+    // Сеть может измениться, пока в расширении открыто окно подтверждения.
+    await checkChain();
+    setAccount(getAddress(selected));
+    setProvider(injected);
   }
   const t = getContract({ address: vault ?? zeroAddress, abi, client: wallet });
   async function confirmTx(hash: Promise<Address>) {
@@ -521,14 +542,14 @@ function App({
         <select
           aria-label="Участник"
           disabled={busy}
-          value={external ? "" : account}
+          value={provider ? "" : account}
           onChange={(e) => {
-            setExternal(false);
+            setProvider(undefined);
             setAccount(e.target.value as Address);
             fail("");
           }}
         >
-          {external && <option value=""> {short(account)}</option>}
+          {provider && <option value="">MetaMask · {short(account)}</option>}
           {accounts.map((a, i) => (
             <option key={a} value={a}>
               Демо {i + 1} · {short(a)}
@@ -555,7 +576,7 @@ function App({
         <fieldset disabled={busy}>
           <nav className="workspace">
             <div className="switcher">
-              {["Обзор", "План", "Аналитика"].map((name) => (
+              {["Обзор", "План", "Аналитика", "Практика"].map((name) => (
                 <button
                   key={name}
                   aria-pressed={screen === name}
@@ -566,6 +587,7 @@ function App({
               ))}
             </div>
             <select
+              hidden={screen === "Практика"}
               aria-label="Казна"
               value={index}
               onChange={(e) => {
@@ -580,14 +602,22 @@ function App({
                 </option>
               ))}
             </select>
-            <button onClick={() => show("Новая казна")}>＋ Новая казна</button>
+            <button
+              hidden={screen === "Практика"}
+              onClick={() => show("Новая казна")}
+            >
+              ＋ Новая казна
+            </button>
           </nav>
-          <Notifications
-            key={vault + account}
-            data={d}
-            now={now}
-            onHistory={showHistory}
-          />
+          <Practice active={screen === "Практика"} />
+          {screen !== "Практика" && (
+            <Notifications
+              key={vault + account}
+              data={d}
+              now={now}
+              onHistory={showHistory}
+            />
+          )}
           {analytics && !d.movements && (
             <p role="status">Загружаем даты операций…</p>
           )}

@@ -42,3 +42,5 @@ jobs:
           npm run dev > demo.log 2>&1 &
           curl --retry 25 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:5173/ || { cat demo.log; exit 1; }
           node scripts/demo-test.mjs
+      - name: Проверить подключение кошелька на локальном Anvil
+        run: node scripts/wallet-test.mjs
