@@ -26,9 +26,6 @@ header {
   border-bottom: 1px solid #dfe4eb;
 }
 header strong {
-  display: flex;
-  align-items: center;
-  gap: 10px;
   margin-right: auto;
   font-size: 26px;
   letter-spacing: -1px;
@@ -298,7 +295,7 @@ button:disabled {
   color: #5645d8;
 }
 .totals section:last-child {
-  background: linear-gradient(112deg, #191a44, #41328b);
+  background: #202e46;
   color: white;
 }
 .totals section:last-child span {
@@ -332,11 +329,6 @@ button:disabled {
   display: flex;
   margin: 8px 0 34px;
   border-bottom: 1px solid #dfe4eb;
-  background: repeating-linear-gradient(
-    to bottom,
-    #e7eaf2 0 1px,
-    transparent 1px 25%
-  );
 }
 .bars button {
   flex: 1;
@@ -495,37 +487,13 @@ article nav {
   }
 }
 .hero {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  background:
-    radial-gradient(ellipse at 88% 22%, #5945c9, transparent 68%), #16183d;
+  background: #202e46;
   color: white;
   align-self: stretch;
   padding: 30px;
 }
-.hero::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -2;
-  background: radial-gradient(#fff3 1px, transparent 1.3px) 0 0/19px 19px;
-  mask-image: linear-gradient(90deg, transparent 40%, black);
-}
-.seal {
-  position: absolute;
-  right: 3%;
-  top: 3%;
-  width: 31%;
-  max-width: 215px;
-  z-index: -1;
-}
 .hero h1 {
-  max-width: 68%;
   font-variant-numeric: tabular-nums;
-}
-.hero p {
-  max-width: 72%;
 }
 .avatar {
   display: inline-grid;
@@ -853,14 +821,6 @@ textarea {
   .spending {
     margin-top: 0;
   }
-  .hero p {
-    max-width: 100%;
-    margin-top: 32px;
-  }
-  .seal {
-    width: 32%;
-    right: 2%;
-  }
   .request b {
     float: none;
     display: inline-block;
@@ -906,7 +866,7 @@ details.notices {
   color: #a43822;
 }
 .replay {
-  background: linear-gradient(120deg, #f8f7ff, white);
+  background: white;
   border-color: #ccc8f8;
 }
 .replay code {
@@ -977,7 +937,7 @@ details.notices {
   background: #dff8ef;
 }
 .course {
-  background: linear-gradient(130deg, #1b1945, #433490);
+  background: #202e46;
   color: white;
 }
 .course > div {

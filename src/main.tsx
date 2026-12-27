@@ -210,7 +210,9 @@ function App({
   accounts,
   teamChanges,
   categories = false,
+  names = [],
 }: {
+  names?: string[];
   address: Address;
   accounts: Address[];
   teamChanges?: boolean;
@@ -535,9 +537,7 @@ function App({
   return (
     <main>
       <header>
-        <strong>
-          <img src="/icon.svg" width="36" height="36" alt="" /> Казна
-        </strong>
+        <strong>Казна</strong>
         <small>●　Anvil · 31337</small>
         <select
           aria-label="Участник"
@@ -598,7 +598,7 @@ function App({
             >
               {vaults.map((v, i) => (
                 <option key={v} value={i}>
-                  Казна №{i + 1} · {short(v)}
+                  Казна №{i + 1} · {names[i] ?? short(v)}
                 </option>
               ))}
             </select>
@@ -641,56 +641,6 @@ function App({
           )}
           <div className="grid" hidden={screen !== "Обзор"}>
             <section className="hero">
-              <svg className="seal" viewBox="0 0 220 176" aria-hidden="true">
-                <defs>
-                  <linearGradient id="face" x2="0.85" y2="1">
-                    <stop stopColor="#d2cdff" />
-                    <stop offset="1" stopColor="#7563ef" />
-                  </linearGradient>
-                  <linearGradient id="rim">
-                    <stop stopColor="#6956d5" />
-                    <stop offset=".48" stopColor="#bcb5ff" />
-                    <stop offset=".51" stopColor="#584cc3" />
-                    <stop offset="1" stopColor="#8573ff" />
-                  </linearGradient>
-                </defs>
-                {[44, 22, 0].map((dy, index) => (
-                  <g key={dy} transform={"translate(0 " + dy + ")"}>
-                    <path
-                      d="M25 57v13q0 6 8 10l67 35q10 5 20 0l67-35q8-4 8-10V57Z"
-                      fill="url(#rim)"
-                    />
-                    <path
-                      d="M33 48 100 13Q110 8 120 13L187 48Q203 57 187 66L120 101Q110 106 100 101L33 66Q17 57 33 48Z"
-                      fill={index === 2 ? "url(#face)" : "#4940a4"}
-                      stroke="#d7d0ff"
-                    />
-                  </g>
-                ))}
-                <path
-                  d="M74 56 110 37 146 56 110 75Z"
-                  stroke="#382f8f"
-                  strokeWidth="8"
-                  fill="none"
-                  strokeLinejoin="round"
-                />
-                <circle
-                  cx="163"
-                  cy="106"
-                  r="24"
-                  fill="#a2f5cc"
-                  stroke="#2e276e"
-                  strokeWidth="4"
-                />
-                <path
-                  d="m153 106 7 7 14-15"
-                  stroke="#1b2851"
-                  strokeWidth="5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  fill="none"
-                />
-              </svg>
               <span>Баланс команды</span>
               <h1>
                 {formatEther(d.balance)} <em>ETH</em>

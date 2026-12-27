@@ -59,7 +59,8 @@ const node = spawn(
   bin("anvil"),
   [
     "--silent",
-    ...(dashboard ? ["--timestamp", String(now - 8 * 86400)] : []),
+    "--timestamp",
+    String(now - 30 * 86400),
     "--port",
     String(rpcPort),
     "--host",
@@ -95,21 +96,26 @@ const { contractAddress: address } = await mine(
     bytecode: bytecode.object,
   }),
 );
-const receipt = await mine(
-  await wallet.writeContract({
-    address,
-    account,
-    abi: factory,
-    functionName: "create",
-    args: [accounts.slice(0, 3), 2n, parseEther("1")],
-  }),
-);
-const treasury = parseEventLogs({ abi: factory, logs: receipt.logs })[0].args
-  .treasury;
-if (dashboard) {
-  const { seedWeek } = await import("./seed-week.mjs");
-  await seedWeek({ client, wallet, mine, accounts, treasury, abi, now });
-} else {
+async function create(size, threshold, limit) {
+  const receipt = await mine(
+    await wallet.writeContract({
+      address,
+      account,
+      abi: factory,
+      functionName: "create",
+      args: [accounts.slice(0, size), BigInt(threshold), parseEther(limit)],
+    }),
+  );
+  return parseEventLogs({ abi: factory, logs: receipt.logs })[0].args.treasury;
+}
+const treasury = await create(3, 2, "1");
+const ctx = { client, wallet, mine, accounts, treasury, abi, now };
+const { seedProjects } = await import("./seed-projects.mjs");
+const seedConcert = dashboard
+  ? (await import("./seed-week.mjs")).concert(ctx)
+  : undefined;
+const names = await seedProjects({ ...ctx, create, seedConcert });
+if (!dashboard) {
   await mine(
     await wallet.sendTransaction({
       account,
@@ -137,6 +143,7 @@ console.log("Казна", treasury);
 const network = JSON.stringify({
   address,
   accounts: accounts.slice(0, 5),
+  names: [dashboard ? "Концерт" : "Афиша", ...names],
   teamChanges: true,
   categories: true,
 });
