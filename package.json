@@ -6,7 +6,9 @@
     "dev": "node scripts/run.mjs dev",
     "dashboard": "node scripts/run.mjs dashboard",
     "build": "node scripts/run.mjs build",
-    "check": "prettier --check src/*.tsx src/style.css scripts/*.mjs",
+    "build:sepolia": "node scripts/run.mjs sepolia",
+    "test:sepolia": "node scripts/sepolia-test.mjs",
+    "check": "prettier --check src/*.tsx src/network.ts src/style.css scripts/*.mjs",
     "preview": "node scripts/run.mjs preview"
   },
   "type": "module",

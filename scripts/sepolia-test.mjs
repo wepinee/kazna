@@ -1,0 +1,164 @@
+import { chromium } from "playwright-core";
+import { preview } from "vite";
+import { createServer } from "node:net";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import assert from "node:assert/strict";
+import { getAddress } from "viem";
+
+// Изолированная сеть и тестовый EIP-1193. Запросов в публичную сеть нет.
+const probe = createServer();
+await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
+const { port } = probe.address();
+await new Promise((resolve) => probe.close(resolve));
+const binary =
+  "node_modules/@foundry-rs/anvil-" +
+  process.platform +
+  "-amd64/bin/anvil" +
+  (process.platform === "win32" ? ".exe" : "");
+const node = spawn(
+  existsSync(binary) ? binary : "anvil",
+  [
+    "--silent",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    String(port),
+    "--chain-id",
+    "11155111",
+  ],
+  { windowsHide: true, stdio: "ignore" },
+);
+const request = async (method, params = []) => {
+  const response = await fetch("http://127.0.0.1:" + port, {
+    method: "POST",
+    signal: AbortSignal.timeout(method === "anvil_mine" ? 60000 : 15000),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  const { result, error } = await response.json();
+  if (error) throw Error(error.message);
+  return result;
+};
+let browser, server, page;
+try {
+  for (let i = 0; i < 80; i++) {
+    if (node.exitCode !== null) throw Error("Anvil завершился до запуска");
+    if (await request("eth_chainId").catch(() => null)) break;
+    await delay(100);
+  }
+  assert.equal(await request("eth_chainId"), "0xaa36a7");
+  const accounts = (await request("eth_accounts")).map((a) => getAddress(a));
+  server = await preview({
+    build: { outDir: "dist/sepolia" },
+    preview: { host: "127.0.0.1", port: 15182, open: false },
+  });
+  const url = server.resolvedUrls.local[0];
+  browser = await chromium.launch({
+    channel: process.platform === "win32" ? "msedge" : "chrome",
+    headless: true,
+  });
+  page = await browser.newPage();
+  page.setDefaultTimeout(16000);
+  page.on("pageerror", (e) => console.error(e.message));
+  let actor = 0,
+    network = "0x1",
+    sent = 0;
+  let noFunds = true;
+  let invalidCode = false;
+  await page.exposeFunction("testRPC", async ({ method, params }) => {
+    if (method === "eth_accounts" || method === "eth_requestAccounts")
+      return [accounts[actor]];
+    if (method === "eth_chainId") return network;
+    if (method === "wallet_switchEthereumChain") {
+      assert.equal(params[0].chainId, "0xaa36a7");
+      network = params[0].chainId;
+      return null;
+    }
+    assert.equal(network, "0xaa36a7");
+    if (method === "eth_getBalance" && noFunds) return "0x0";
+    if (method === "eth_getCode" && invalidCode) return "0x1234";
+    if (method === "eth_sendTransaction") {
+      assert.equal(getAddress(params[0].from), accounts[actor]);
+      sent++;
+    }
+    if (method === "eth_getLogs") {
+      assert(BigInt(params[0].fromBlock) > 0n);
+      assert(BigInt(params[0].toBlock) - BigInt(params[0].fromBlock) < 2000n);
+    }
+    return request(method, params);
+  });
+  await page.addInitScript(() => {
+    window.ethereum = { request: window.testRPC, on() {}, removeListener() {} };
+  });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const connect = () => button("Подключить MetaMask").click();
+  const confirm = () => button("Подтвердить").click();
+  await page.goto(url);
+  await connect();
+  await button("Развернуть фабрику").click();
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /Для комиссии/ })
+    .waitFor();
+  assert.equal(sent, 0);
+  noFunds = false;
+  await button("Развернуть фабрику").click();
+  await button("＋ Новая казна").click();
+  const shared = page.url();
+  assert.match(shared, /deployment=0x[a-f0-9]{64}/);
+  const owners = page.locator("textarea");
+  assert.equal(await owners.inputValue(), accounts[0]);
+  await owners.fill(accounts.slice(0, 2).join("\n"));
+  await page.getByLabel("Порог").fill("3");
+  await confirm();
+  await page
+    .locator("form")
+    .getByText(/Порог должен/)
+    .waitFor();
+  assert.equal(sent, 1);
+  await page.getByLabel("Порог").fill("2");
+  await confirm();
+  await button("Пополнить").click();
+  await page.getByLabel("Сумма в ETH").fill("0.005");
+  await confirm();
+  await page.getByRole("heading", { name: "0.005 ETH", exact: true }).waitFor();
+  await button("＋ Новая заявка").click();
+  await page.getByLabel("Адрес получателя").fill(accounts[2]);
+  await page.getByLabel("Обоснование").fill("Проверка");
+  await page.getByLabel("Сумма в ETH").fill("0.001");
+  await confirm();
+  await button("Отозвать").waitFor();
+  actor = 1;
+  await page.evaluate(() => localStorage.clear());
+  invalidCode = true;
+  await request("anvil_mine", ["0x810"]);
+  await page.reload();
+  await connect();
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /Код контракта/ })
+    .waitFor();
+  invalidCode = false;
+  await button("Открыть фабрику").click();
+  await button("Подписать").click();
+  await button("Исполнить").click();
+  await page.getByRole("heading", { name: "0.004 ETH", exact: true }).waitFor();
+  assert.equal(sent, 6);
+  console.log(
+    "Проверены смена сети, фабрика, создание казны, порог, ссылка, пополнение, два владельца и исполнение.",
+  );
+} catch (error) {
+  console.error(
+    await page
+      ?.locator("body")
+      .innerText({ timeout: 2000 })
+      .catch(() => ""),
+  );
+  throw error;
+} finally {
+  await browser?.close();
+  await server?.close();
+  node.kill();
+}

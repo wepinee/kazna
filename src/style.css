@@ -965,3 +965,22 @@ details.notices {
     font-size: 13px;
   }
 }
+.start {
+  max-width: 660px;
+  margin: clamp(24px, 8vh, 85px) auto;
+  padding: clamp(22px, 5vw, 46px);
+}
+.start h1 {
+  font-size: clamp(30px, 5vw, 42px);
+  letter-spacing: -1px;
+}
+.start h2 {
+  margin-top: 30px;
+}
+.deployment {
+  overflow-wrap: anywhere;
+  margin: 16px 0;
+}
+a {
+  color: #4838ae;
+}

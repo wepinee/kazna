@@ -32,6 +32,7 @@ contract Treasury {
         bool closed;
         string memo;
     }
+
     address[] public owners;
     mapping(address => bool) public member;
     uint256 public threshold;
@@ -92,13 +93,19 @@ contract Treasury {
     {
         require(member[msg.sender] && deadline > block.timestamp && bytes(memo).length > 0 && bytes(memo).length <= 256);
         if (kind == Kind.Payment) require(value > 0 && target != address(0) && target != address(this));
+
         if (kind == Kind.Replace || kind == Kind.AddOwner) {
             require(!member[target] && target != address(0) && target != address(this));
         }
+
         if (kind == Kind.Replace || kind == Kind.RemoveOwner) require(member[previous]);
+
         if (kind == Kind.AddOwner) require(owners.length < 20);
+
         if (kind == Kind.RemoveOwner) require(owners.length > threshold);
+
         if (kind == Kind.Threshold) require(value >= 2 && value <= owners.length);
+
         id = requests.length;
         requests.push(Request(kind, msg.sender, target, previous, value, deadline, epoch, 1, false, memo));
         approved[id][msg.sender] = true;
@@ -139,6 +146,7 @@ contract Treasury {
             require(ok);
             return;
         }
+
         // A new policy invalidates every outstanding vote under the old one.
         epoch++;
         if (r.kind == Kind.AddOwner) {
@@ -162,6 +170,7 @@ contract Treasury {
         } else {
             limit = r.value;
         }
+
         emit Executed(msg.sender, id);
     }
 }

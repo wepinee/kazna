@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import Spending from "./Spending";
 import Analytics from "./Analytics";
@@ -9,9 +9,9 @@ import {
   type Address,
   type EIP1193Provider,
   UserRejectedRequestError,
-  createPublicClient,
+  parseEventLogs,
   createWalletClient,
-  http,
+  isAddress,
   custom,
   getContract,
   getAddress,
@@ -19,15 +19,21 @@ import {
   parseEther,
   formatEther,
 } from "viem";
-import { foundry as chain } from "viem/chains";
+import {
+  chain,
+  dashboard,
+  preview,
+  rpcPort,
+  transport,
+  rpc,
+  online,
+  getProvider,
+  logReader,
+} from "./network";
+import { Sepolia, DeploymentInfo, type Deployment } from "./Sepolia";
 import { abi, factory } from "./abi";
 import "./style.css";
 
-const preview = import.meta.env.VITE_PREVIEW === true;
-const dashboard = import.meta.env.VITE_DASHBOARD === true;
-const rpcPort = dashboard ? 8550 : preview ? 8546 : 8545;
-const transport = http("http://127.0.0.1:" + rpcPort, { retryCount: 0 });
-const rpc = createPublicClient({ chain, transport });
 const daysByHash = new Map<Address, number>();
 async function blockDay(hash: Address) {
   const cached = daysByHash.get(hash);
@@ -39,8 +45,6 @@ async function blockDay(hash: Address) {
   daysByHash.set(hash, day);
   return day;
 }
-const getProvider = () =>
-  (window as Window & { ethereum?: EIP1193Provider }).ethereum;
 const short = (a: string) => a.slice(0, 6) + "…" + a.slice(-4);
 const money = (n: bigint) => formatEther(n) + " ETH";
 const types = [
@@ -71,22 +75,28 @@ const categoryNames = [
   "Мероприятия",
   "Оборудование",
 ];
+const makeEvents = (address: Address) =>
+  logReader((fromBlock, toBlock) =>
+    rpc.getContractEvents({
+      address,
+      abi,
+      fromBlock,
+      toBlock,
+      strict: true,
+    }),
+  );
 async function load(
   address: Address,
   account: Address,
   categories: boolean,
   analytics: boolean,
+  blockNumber: bigint,
+  fromBlock: bigint,
+  readEvents: ReturnType<typeof makeEvents>,
 ) {
   const t = getContract({ address, abi, client: rpc });
-  const blockNumber = await rpc.getBlockNumber({ cacheTime: 0 });
   const at = { blockNumber };
-  const events = await rpc.getContractEvents({
-    address,
-    abi,
-    fromBlock: 0n,
-    toBlock: blockNumber,
-    strict: true,
-  });
+  const events = await readEvents(fromBlock, blockNumber);
   const now = seconds();
   const [owners, threshold, limit, epoch, balance, spent] = await Promise.all([
     t.read.teamList(at),
@@ -211,18 +221,39 @@ function App({
   teamChanges,
   categories = false,
   names = [],
+  deployment,
 }: {
   names?: string[];
+  deployment?: Deployment;
   address: Address;
   accounts: Address[];
   teamChanges?: boolean;
   categories?: boolean;
 }) {
-  const [account, setAccount] = useState(accounts[0]),
-    [provider, setProvider] = useState<EIP1193Provider>();
+  const [account, setAccount] = useState(deployment?.account ?? accounts[0]),
+    [provider, setProvider] = useState<EIP1193Provider | undefined>(
+      deployment?.provider,
+    );
   const [vaults, setVaults] = useState<Address[]>([]),
     [index, select] = useState(0);
   const vault = vaults[index];
+  const [empty, setEmpty] = useState(false);
+  const [tx, setTx] = useState<Address>();
+  const created = useRef<Address | undefined>(undefined);
+  const launches = useMemo(
+    () =>
+      logReader((fromBlock, toBlock) =>
+        rpc.getContractEvents({
+          address,
+          abi: factory,
+          eventName: "Launched",
+          fromBlock,
+          toBlock,
+          strict: true,
+        }),
+      ),
+    [address],
+  );
   const [data, setData] = useState<Snapshot>();
   const [now, setNow] = useState(seconds);
   useEffect(() => {
@@ -252,40 +283,82 @@ function App({
   useEffect(() => {
     let live = true;
     let loading = false;
+    let previous: Address | undefined;
+    let reader: ReturnType<typeof makeEvents>;
+    let lastBlock: bigint | undefined;
     async function sync() {
       if (loading) return;
       loading = true;
       try {
-        const list = (
-          await rpc.getContractEvents({
-            address,
-            abi: factory,
-            eventName: "Launched",
-            fromBlock: 0n,
-            strict: true,
-          })
-        ).map((e) => e.args.treasury);
-        const result = await load(list[index], account, categories, analytics);
+        const block = await rpc.getBlockNumber({ cacheTime: 0 });
+        if (!live || (online && lastBlock === block)) return;
+        const logs = await launches(deployment?.fromBlock ?? 0n, block);
+        if (!live) return;
+        const list = logs.map((e) => e.args.treasury);
+        if (created.current) {
+          const next = list.indexOf(created.current);
+          if (next < 0) return;
+          created.current = undefined;
+          select(next);
+          if (index !== next) return;
+        }
+        setEmpty(!list.length);
+        if (!list.length) {
+          setVaults([]);
+          setData(undefined);
+          return;
+        }
+        if (!list[index]) {
+          select(0);
+          return;
+        }
+        if (previous !== list[index]) {
+          previous = list[index];
+          reader = makeEvents(previous);
+        }
+        const result = await load(
+          list[index],
+          account,
+          categories,
+          analytics,
+          block,
+          logs[index].blockNumber,
+          reader,
+        );
+        lastBlock = block;
         if (live) {
           setVaults(list);
           setData(result);
         }
       } catch {
         if (live)
-          fail("Нет связи с казной. Проверьте Anvil и обновите страницу.");
+          fail(
+            online
+              ? "Не удалось обновить казну. Проверьте подключение MetaMask к Sepolia."
+              : "Нет связи с казной. Проверьте Anvil и обновите страницу.",
+          );
       } finally {
         loading = false;
       }
     }
     sync();
-    const timer = setInterval(sync, 4000);
+    const timer = setInterval(sync, online ? 12000 : 4000);
     return () => {
       live = false;
       clearInterval(timer);
     };
-  }, [account, index, tick, address, categories, analytics]);
+  }, [
+    account,
+    index,
+    tick,
+    address,
+    categories,
+    analytics,
+    deployment,
+    launches,
+  ]);
   useEffect(() => {
-    if (!provider) return;
+    if (!provider || online) return;
     function reset() {
       setProvider(undefined);
       setAccount(accounts[0]);
@@ -303,9 +376,10 @@ function App({
       provider.removeListener("disconnect", reset);
     };
   }, [provider, accounts]);
-  async function perform(task: () => Promise<void>) {
+  async function perform(task: () => Promise<unknown>) {
     wait(true);
     fail("");
+    setTx(undefined);
     try {
       await task();
       show("");
@@ -344,29 +418,45 @@ function App({
   }
   const t = getContract({ address: vault ?? zeroAddress, abi, client: wallet });
   async function confirmTx(hash: Promise<Address>) {
+    const sent = await hash;
+    if (online) setTx(sent);
     const receipt = await rpc.waitForTransactionReceipt({
-      hash: await hash,
-      pollingInterval: 200,
+      hash: sent,
+      pollingInterval: online ? 4000 : 200,
+      timeout: online ? 180000 : 60000,
     });
     if (receipt.status !== "success") throw Error("Контракт отклонил операцию");
+    return receipt;
   }
   async function submit(f: FormData) {
     const field = (k: string) => String(f.get(k) ?? "").trim();
     if (panel === "Новая казна") {
-      const team = field("team")
-        .split(/[\s,]+/)
-        .map((x) => getAddress(x));
+      const raw = field("team").split(/[\s,]+/);
+      if (raw.length < 2 || raw.length > 20)
+        throw Error("Укажите от 2 до 20 владельцев.");
+      if (raw.some((a) => !isAddress(a) || a === zeroAddress))
+        throw Error("Проверьте адреса владельцев.");
+      const team = raw.map((x) => getAddress(x));
+      if (new Set(team).size !== team.length)
+        throw Error("Адреса владельцев не должны повторяться.");
+      const required = BigInt(field("threshold"));
+      if (required < 2n || required > BigInt(team.length))
+        throw Error("Порог должен быть от 2 до числа владельцев.");
       if (!team.includes(getAddress(account)))
         throw Error("Добавьте свой адрес в состав");
-      await confirmTx(
+      const receipt = await confirmTx(
         wallet.writeContract({
           address,
           abi: factory,
           functionName: "create",
-          args: [team, BigInt(field("threshold")), amount(field("limit"))],
+          args: [team, required, amount(field("limit"))],
         }),
       );
-      select(vaults.length);
+      created.current = parseEventLogs({
+        abi: factory,
+        eventName: "Launched",
+        logs: receipt.logs,
+      })[0]?.args.treasury;
     } else if (panel === "Пополнение") {
       await confirmTx(
         wallet.sendTransaction({ to: vault, value: amount(field("value")) }),
@@ -538,40 +628,144 @@ function App({
     <main>
       <header>
         <strong>Казна</strong>
-        <small>●　Anvil · 31337</small>
-        <select
-          aria-label="Участник"
-          disabled={busy}
-          value={provider ? "" : account}
-          onChange={(e) => {
-            setProvider(undefined);
-            setAccount(e.target.value as Address);
-            fail("");
-          }}
-        >
-          {provider && <option value="">MetaMask · {short(account)}</option>}
-          {accounts.map((a, i) => (
-            <option key={a} value={a}>
-              Демо {i + 1} · {short(a)}
-            </option>
-          ))}
-        </select>
-        {preview ? (
-          <small>Тестовая сеть · {rpcPort}</small>
+        {deployment ? (
+          <>
+            <small>Ethereum Sepolia · 11155111</small>
+            <span title={account}>MetaMask · {short(account)}</span>
+          </>
         ) : (
-          <button disabled={busy} onClick={() => perform(connect)}>
-            MetaMask
-          </button>
+          <>
+            <small>●　Anvil · 31337</small>
+            <select
+              aria-label="Участник"
+              disabled={busy}
+              value={provider ? "" : account}
+              onChange={(e) => {
+                setProvider(undefined);
+                setAccount(e.target.value as Address);
+                fail("");
+              }}
+            >
+              {provider && (
+                <option value="">MetaMask · {short(account)}</option>
+              )}
+              {accounts.map((a, i) => (
+                <option key={a} value={a}>
+                  Демо {i + 1} · {short(a)}
+                </option>
+              ))}
+            </select>
+            {preview ? (
+              <small>Тестовая сеть · {rpcPort}</small>
+            ) : (
+              <button disabled={busy} onClick={() => perform(connect)}>
+                MetaMask
+              </button>
+            )}
+          </>
         )}
       </header>
+      {deployment && <DeploymentInfo deployment={deployment} />}
+      {tx && (
+        <p>
+          <a
+            target="_blank"
+            rel="noreferrer"
+            href={"https://sepolia.etherscan.io/tx/" + tx}
+          >
+            Транзакция в Etherscan ↗
+          </a>
+        </p>
+      )}
       {error && (
         <p role="alert">
           {error} <button onClick={() => fail("")}>Закрыть</button>
         </p>
       )}
       {busy && <p role="status">Ждём подтверждения…</p>}
+      {panel === "Новая казна" && (
+        <div className="overlay">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget);
+              perform(() => submit(f));
+            }}
+          >
+            <fieldset disabled={busy}>
+              <h2>Новая казна</h2>
+              {error && <p role="alert">{error}</p>}
+              {online && (
+                <p>
+                  Добавьте хотя бы ещё один адрес участника. Для голосования
+                  каждому владельцу понадобится Sepolia ETH.
+                </p>
+              )}
+              <label>
+                Владельцы, по одному в строке
+                <textarea
+                  name="team"
+                  required
+                  rows={4}
+                  defaultValue={[
+                    account,
+                    ...accounts.filter((x) => x !== account),
+                  ]
+                    .slice(0, 3)
+                    .join("\n")}
+                />
+              </label>
+              <label>
+                Порог
+                <input
+                  name="threshold"
+                  type="number"
+                  min="2"
+                  max="20"
+                  defaultValue="2"
+                  required
+                />
+              </label>
+              <label>
+                Лимит в ETH, 0 отключает ограничение
+                <input
+                  name="limit"
+                  defaultValue={online ? "0,01" : "1"}
+                  required
+                />
+              </label>
+              <button className="primary">
+                {busy ? "Ждём подтверждения…" : "Подтвердить"}
+              </button>{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  show("");
+                  fail("");
+                }}
+              >
+                Закрыть
+              </button>
+            </fieldset>
+          </form>
+        </div>
+      )}
       {!d ? (
-        <p>Читаем события сети…</p>
+        empty ? (
+          <section className="start">
+            <h2>У фабрики пока нет казн</h2>
+            <p>Создайте первую казну и укажите публичные адреса владельцев.</p>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => show("Новая казна")}
+            >
+              ＋ Новая казна
+            </button>
+          </section>
+        ) : (
+          <p>Читаем события сети…</p>
+        )
       ) : (
         <fieldset disabled={busy}>
           <nav className="workspace">
@@ -688,6 +882,17 @@ function App({
               <details>
                 <summary>Адрес казны</summary>
                 <code>{vault}</code>
+                {online && (
+                  <p>
+                    <a
+                      target="_blank"
+                      rel="noreferrer"
+                      href={"https://sepolia.etherscan.io/address/" + vault}
+                    >
+                      Казна в Etherscan ↗
+                    </a>
+                  </p>
+                )}
               </details>
             </section>
           </div>
@@ -1036,7 +1241,7 @@ function App({
               </section>
             </aside>
           </div>
-          {panel && (
+          {panel && panel !== "Новая казна" && (
             <div className="overlay">
               <form
                 onSubmit={(e) => {
@@ -1047,157 +1252,116 @@ function App({
               >
                 <h2>{panel}</h2>
                 {error && <p role="alert">{error}</p>}
-                {panel === "Новая казна" ? (
+                {panel === "Новая заявка" && (
                   <>
-                    <label>
-                      Владельцы, по одному в строке
-                      <textarea
-                        name="team"
-                        required
-                        rows={4}
-                        defaultValue={[
-                          account,
-                          ...accounts.filter((x) => x !== account),
-                        ]
-                          .slice(0, 3)
-                          .join("\n")}
-                      />
-                    </label>
-                    <label>
-                      Порог
-                      <input
-                        name="threshold"
-                        type="number"
-                        min="2"
-                        defaultValue="2"
-                        required
-                      />
-                    </label>
-                    <label>
-                      Лимит в ETH, 0 отключает ограничение
-                      <input name="limit" defaultValue="1" required />
-                    </label>
-                  </>
-                ) : (
-                  <>
-                    {panel === "Новая заявка" && (
-                      <>
-                        <select
-                          aria-label="Тип заявки"
-                          value={kind}
-                          onChange={(e) => {
-                            setKind(+e.target.value);
-                            setInputValue("");
-                          }}
-                        >
-                          {types
-                            .slice(0, teamChanges ? types.length : ADD)
-                            .map((x, i) => (
-                              <option key={x} value={i}>
-                                {x}
-                              </option>
-                            ))}
-                        </select>
-                        {kind !== 0 && (
-                          <p>
-                            После исполнения все открытые заявки утратят силу.
-                          </p>
-                        )}
-                        {blocked && <p role="alert">{blocked}</p>}
-                        {!blocked && (kind === ADD || kind === REMOVE) && (
-                          <p>
-                            Порог после голосования — {String(d.threshold)} из{" "}
-                            {d.owners.length + (kind === ADD ? 1 : -1)}
-                          </p>
-                        )}
-                        {needsPrevious(kind) && (
-                          <label>
-                            {kind === REMOVE
-                              ? "Кого исключить"
-                              : "Кого заменить"}
-                            <select name="previous">
-                              {d.owners.map((x) => (
-                                <option key={x}>{x}</option>
-                              ))}
-                            </select>
-                          </label>
-                        )}
-                        {needsTarget(kind) && (
-                          <label>
-                            {kind === 0 ? "Адрес получателя" : "Новый адрес"}
-                            <input
-                              key={kind}
-                              required
-                              name="target"
-                              placeholder="0x…"
-                              list="demo-addresses"
-                            />
-                            <datalist id="demo-addresses">
-                              {accounts.map(
-                                (a, i) =>
-                                  (kind === 0 || !d.owners.includes(a)) && (
-                                    <option key={a} value={a}>
-                                      Демо {i + 1}
-                                    </option>
-                                  ),
-                              )}
-                            </datalist>
-                          </label>
-                        )}
-                        {kind === 0 && categories && (
-                          <label>
-                            Категория расхода
-                            <select name="category">
-                              {categoryNames.map((name, index) => (
-                                <option key={name} value={index}>
-                                  {name}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        )}
-                        <label>
-                          Обоснование
-                          <input required name="memo" maxLength={64} />
-                        </label>
-                        <label>
-                          Срок в минутах
-                          <input
-                            name="minutes"
-                            required
-                            type="number"
-                            min="1"
-                            defaultValue="1440"
-                          />
-                        </label>
-                      </>
+                    <select
+                      aria-label="Тип заявки"
+                      value={kind}
+                      onChange={(e) => {
+                        setKind(+e.target.value);
+                        setInputValue("");
+                      }}
+                    >
+                      {types
+                        .slice(0, teamChanges ? types.length : ADD)
+                        .map((x, i) => (
+                          <option key={x} value={i}>
+                            {x}
+                          </option>
+                        ))}
+                    </select>
+                    {kind !== 0 && (
+                      <p>После исполнения все открытые заявки утратят силу.</p>
                     )}
-                    {(panel === "Пополнение" || !changesTeam(kind)) && (
+                    {blocked && <p role="alert">{blocked}</p>}
+                    {!blocked && (kind === ADD || kind === REMOVE) && (
+                      <p>
+                        Порог после голосования — {String(d.threshold)} из{" "}
+                        {d.owners.length + (kind === ADD ? 1 : -1)}
+                      </p>
+                    )}
+                    {needsPrevious(kind) && (
                       <label>
-                        {panel === "Пополнение" || kind === 0
-                          ? "Сумма в ETH"
-                          : kind === 2
-                            ? "Порог"
-                            : "Лимит в ETH, 0 отключает ограничение"}
-                        <input
-                          key={kind}
-                          name="value"
-                          required
-                          onChange={(e) => setInputValue(e.target.value)}
-                        />
+                        {kind === REMOVE ? "Кого исключить" : "Кого заменить"}
+                        <select name="previous">
+                          {d.owners.map((x) => (
+                            <option key={x}>{x}</option>
+                          ))}
+                        </select>
                       </label>
                     )}
-                    {panel === "Новая заявка" &&
-                      kind === 0 &&
-                      draftValue > 0n && (
-                        <Forecast
-                          value={draftValue}
-                          balance={d.balance}
-                          limit={d.limit}
-                          spent={d.spent}
+                    {needsTarget(kind) && (
+                      <label>
+                        {kind === 0 ? "Адрес получателя" : "Новый адрес"}
+                        <input
+                          key={kind}
+                          required
+                          name="target"
+                          placeholder="0x…"
+                          list="demo-addresses"
                         />
-                      )}
+                        <datalist id="demo-addresses">
+                          {accounts.map(
+                            (a, i) =>
+                              (kind === 0 || !d.owners.includes(a)) && (
+                                <option key={a} value={a}>
+                                  Демо {i + 1}
+                                </option>
+                              ),
+                          )}
+                        </datalist>
+                      </label>
+                    )}
+                    {kind === 0 && categories && (
+                      <label>
+                        Категория расхода
+                        <select name="category">
+                          {categoryNames.map((name, index) => (
+                            <option key={name} value={index}>
+                              {name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    <label>
+                      Обоснование
+                      <input required name="memo" maxLength={64} />
+                    </label>
+                    <label>
+                      Срок в минутах
+                      <input
+                        name="minutes"
+                        required
+                        type="number"
+                        min="1"
+                        defaultValue="1440"
+                      />
+                    </label>
                   </>
+                )}
+                {(panel === "Пополнение" || !changesTeam(kind)) && (
+                  <label>
+                    {panel === "Пополнение" || kind === 0
+                      ? "Сумма в ETH"
+                      : kind === 2
+                        ? "Порог"
+                        : "Лимит в ETH, 0 отключает ограничение"}
+                    <input
+                      key={kind}
+                      name="value"
+                      required
+                      onChange={(e) => setInputValue(e.target.value)}
+                    />
+                  </label>
+                )}
+                {panel === "Новая заявка" && kind === 0 && draftValue > 0n && (
+                  <Forecast
+                    value={draftValue}
+                    balance={d.balance}
+                    limit={d.limit}
+                    spent={d.spent}
+                  />
                 )}
                 <button className="primary" disabled={!!blocked}>
                   Подтвердить
@@ -1220,9 +1384,24 @@ function App({
   );
 }
 const root = createRoot(document.getElementById("root")!);
-fetch("/network.json")
-  .then((r) => r.json())
-  .then((config) => root.render(<App {...config} />))
-  .catch(() =>
-    root.render(<p>Запустите npm run dev для создания демосети.</p>),
+if (online) {
+  root.render(
+    <Sepolia>
+      {(deployment) => (
+        <App
+          address={deployment.address}
+          accounts={[]}
+          deployment={deployment}
+          categories
+          teamChanges
+        />
+      )}
+    </Sepolia>,
   );
+} else
+  fetch("/network.json")
+    .then((r) => r.json())
+    .then((config) => root.render(<App {...config} />))
+    .catch(() =>
+      root.render(<p>Запустите npm run dev для создания демосети.</p>),
+    );

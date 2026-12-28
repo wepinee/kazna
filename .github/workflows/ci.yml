@@ -37,6 +37,15 @@ jobs:
           if (( ${#tests[@]} )); then node --test "${tests[@]}"; fi
         shell: bash
       - run: npm run build
+      - name: Собрать сайт для Ethereum Sepolia
+        run: npm run build:sepolia
+      - name: Проверить публичную сборку на отдельном Anvil с двумя участниками
+        run: npm run test:sepolia
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kazna-sepolia
+          path: dist/sepolia/
+          if-no-files-found: error
       - name: Test two signers on Anvil
         run: |
           npm run dev > demo.log 2>&1 &

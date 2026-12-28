@@ -4,6 +4,7 @@ import {
   createPublicClient,
   createWalletClient,
   http,
+  keccak256,
   parseEther,
   parseEventLogs,
 } from "viem";
@@ -30,7 +31,11 @@ run(bin("forge"), "build");
 const artifact = (name) =>
   JSON.parse(readFileSync("out/Treasury.sol/" + name + ".json", "utf8"));
 const { abi } = artifact("Treasury");
-const { abi: factory, bytecode } = artifact("TreasuryFactory");
+const {
+  abi: factory,
+  bytecode,
+  deployedBytecode,
+} = artifact("TreasuryFactory");
 mkdirSync("src", { recursive: true });
 writeFileSync(
   "src/abi.ts",
@@ -38,11 +43,24 @@ writeFileSync(
     JSON.stringify(abi) +
     " as const; export const factory=" +
     JSON.stringify(factory) +
-    " as const",
+    " as const; export const creationCode=" +
+    JSON.stringify(bytecode.object) +
+    " as const; export const runtimeHash=" +
+    JSON.stringify(keccak256(deployedBytecode.object)) +
+    " as const;",
 );
-if (mode === "build") {
+if (mode === "build" || mode === "sepolia") {
   run(process.execPath, "node_modules/typescript/bin/tsc", "--noEmit");
-  run(process.execPath, "node_modules/vite/bin/vite.js", "build");
+  const { build } = await import("vite");
+  await build({
+    mode: mode === "sepolia" ? "sepolia" : "production",
+    base: "./",
+    publicDir: mode === "sepolia" ? false : "public",
+    build: {
+      target: "es2022",
+      outDir: mode === "sepolia" ? "dist/sepolia" : "dist",
+    },
+  });
   process.exit(0);
 }
 const dashboard = mode === "dashboard";
