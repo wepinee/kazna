@@ -14,10 +14,12 @@ import { sepolia } from "viem/chains";
 import { factory, creationCode, runtimeHash } from "./abi";
 import { getProvider, rpc } from "./network";
 
-const storageKey = "kazna.sepolia.deployment";
-const preset = import.meta.env.VITE_SEPOLIA_DEPLOYMENT as string | undefined;
-const selected =
-  new URLSearchParams(location.search).get("deployment") || preset;
+const preset =
+  import.meta.env.VITE_SEPOLIA_DEPLOYMENT ||
+  "0xa08392bf7c5455bc014000a501eb0437a6bbacb1d0b34e1ea997ab660e5888ad";
+const requested = new URLSearchParams(location.search).get("deployment");
+const setup = requested === "new";
+const selected = setup ? "" : requested || preset;
 const explorer = "https://sepolia.etherscan.io/";
 type Session = { provider: EIP1193Provider; account: Address };
 export type Deployment = Session & {
@@ -30,11 +32,6 @@ function remember(hash: Hash) {
   const url = new URL(location.href);
   url.searchParams.set("deployment", hash);
   history.replaceState(null, "", url);
-  try {
-    localStorage.setItem(storageKey, hash);
-  } catch {
-    /* Ссылка работает и без хранилища. */
-  }
 }
 
 export function Sepolia({
@@ -47,14 +44,7 @@ export function Sepolia({
   const [status, wait] = useState("");
   const [error, fail] = useState("");
   const [balance, setBalance] = useState<bigint>();
-  const [hash, setHash] = useState(() => {
-    if (selected) return selected;
-    try {
-      return localStorage.getItem(storageKey) || "";
-    } catch {
-      return "";
-    }
-  });
+  const [hash, setHash] = useState<string>(selected);
   const [showForm, edit] = useState(false);
 
   useEffect(() => {
@@ -219,7 +209,7 @@ export function Sepolia({
                 >
                   Открыть фабрику
                 </button>{" "}
-                {!preset && (
+                {setup && (
                   <button
                     onClick={() => {
                       edit(false);

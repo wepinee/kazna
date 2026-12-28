@@ -95,7 +95,7 @@ try {
   const button = (name) => page.getByRole("button", { name, exact: true });
   const connect = () => button("Подключить MetaMask").click();
   const confirm = () => button("Подтвердить").click();
-  await page.goto(url);
+  await page.goto(url + "?deployment=new");
   await connect();
   await button("Развернуть фабрику").click();
   await page
