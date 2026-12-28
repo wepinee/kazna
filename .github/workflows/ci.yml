@@ -2,7 +2,12 @@ name: Kazna
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
+concurrency:
+  group: kazna-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
+  coverage:
+    uses: ./.github/workflows/branch-coverage.yml
   verify:
     runs-on: ubuntu-latest
     steps:
@@ -53,3 +58,24 @@ jobs:
           node scripts/demo-test.mjs
       - name: Проверить подключение кошелька на локальном Anvil
         run: node scripts/wallet-test.mjs
+      - name: Подготовить проверенную сборку для GitHub Pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'wepinee/kazna'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: dist/sepolia
+
+  deploy:
+    name: Опубликовать сайт в GitHub Pages
+    needs: [verify, coverage]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'wepinee/kazna'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Опубликовать сборку для Sepolia
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
