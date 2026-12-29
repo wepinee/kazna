@@ -1,7 +1,10 @@
+import { useState } from "react";
 import {
   createWalletClient,
   custom,
   getAddress,
+  ResourceUnavailableRpcError,
+  UnauthorizedProviderError,
   type EIP1193Provider,
 } from "viem";
 import { chain, online } from "./network";
@@ -70,29 +73,106 @@ function findProvider(name: WalletName) {
   );
 }
 
-export async function connectWallet(name: WalletName) {
+type Step = <T>(
+  label: string,
+  operation: () => Promise<T>,
+  interactive?: boolean,
+) => Promise<T>;
+
+async function connectWallet(name: WalletName, step: Step) {
   const provider = findProvider(name);
   const wallet = createWalletClient({
     chain,
     transport: custom(provider, { retryCount: 0 }),
   });
-  if (!online && (await wallet.getChainId()) !== chain.id)
+  const network = () =>
+    step(`Проверяем сеть в ${name}…`, () => wallet.getChainId());
+  const addresses = () =>
+    step(`Проверяем доступ к адресу в ${name}…`, () => wallet.getAddresses());
+  if (!online && (await network()) !== chain.id)
     throw Error(`Выберите локальную сеть Anvil 31337 в ${name}.`);
-  const [requested] = await wallet.requestAddresses();
-  if (!requested)
-    throw Error(`Кошелёк не предоставил адрес. Выберите аккаунт в ${name}.`);
-  if (online && (await wallet.getChainId()) !== chain.id)
-    await wallet.switchChain({ id: chain.id });
+  // Если Rabby уже разрешил сайту читать адрес, повторный запрос не нужен.
+  let allowed = false;
+  if (name === "Rabby Wallet") {
+    try {
+      allowed = (await addresses()).length > 0;
+    } catch (e) {
+      if (!(e instanceof UnauthorizedProviderError)) throw e;
+    }
+  }
+  if (!allowed) {
+    const [requested] = await step(
+      `Разрешите доступ к адресу в окне ${name}.`,
+      () => wallet.requestAddresses(),
+      true,
+    );
+    if (!requested)
+      throw Error(`Кошелёк не предоставил адрес. Выберите аккаунт в ${name}.`);
+  }
+  if (online && (await network()) !== chain.id)
+    await step(
+      `Подтвердите переход в Ethereum Sepolia в ${name}.`,
+      () => wallet.switchChain({ id: chain.id }),
+      true,
+    );
   // Во время подтверждения пользователь мог сменить сеть или аккаунт.
-  if ((await wallet.getChainId()) !== chain.id)
+  if ((await network()) !== chain.id)
     throw Error(
       `Выберите сеть ${online ? "Ethereum Sepolia" : "Anvil 31337"} в ${name}.`,
     );
-  const [active] = await wallet.getAddresses();
+  const [active] = await addresses();
   if (!active) throw Error(`Выберите аккаунт в ${name}.`);
   return { name, provider, account: getAddress(active) };
 }
 export type ConnectedWallet = Awaited<ReturnType<typeof connectWallet>>;
+
+export function useWalletConnection() {
+  const [pending, setPending] = useState<{ label: string; stop: () => void }>();
+
+  async function connect(name: WalletName) {
+    // У расширения нет команды отмены окна. Ограничиваем каждый шаг отдельно,
+    // чтобы поздний ответ не запустил переключение сети или смену аккаунта.
+    const step: Step = async (label, operation, interactive = false) => {
+      let timer: number | undefined;
+      const hint = `Закройте окно ${name}, если оно открыто, и повторите подключение.`;
+      const interrupted = new Promise<never>((_, reject) => {
+        setPending({
+          label,
+          stop: () => reject(Error(`Ожидание остановлено. ${hint}`)),
+        });
+        timer = window.setTimeout(
+          () => reject(Error(`${name} не ответил. ${hint}`)),
+          interactive ? 60000 : 10000,
+        );
+      });
+      try {
+        return await Promise.race([operation(), interrupted]);
+      } finally {
+        window.clearTimeout(timer);
+      }
+    };
+    try {
+      return await connectWallet(name, step);
+    } catch (e) {
+      if (e instanceof ResourceUnavailableRpcError)
+        throw Error(
+          `В ${name} уже есть запрос. Завершите или закройте его перед повторной попыткой.`,
+        );
+      throw e;
+    } finally {
+      setPending(undefined);
+    }
+  }
+  const progress = pending && (
+    <>
+      <p role="status">{pending.label}</p>
+      <button type="button" onClick={pending.stop}>
+        Прекратить ожидание
+      </button>
+    </>
+  );
+  return { connectWallet: connect, progress };
+}
 
 export function WalletButtons({
   busy,

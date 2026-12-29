@@ -14,7 +14,7 @@ import { sepolia } from "viem/chains";
 import { factory, creationCode, runtimeHash } from "./abi";
 import { createRpc, type Rpc } from "./network";
 import {
-  connectWallet,
+  useWalletConnection,
   WalletButtons,
   type WalletName,
   type ConnectedWallet,
@@ -58,6 +58,7 @@ export function Sepolia({
   const [hash, setHash] = useState<string>(selected);
   const [showForm, edit] = useState(false);
   const [backup, setBackup] = useState(false);
+  const { connectWallet, progress } = useWalletConnection();
 
   useEffect(() => {
     if (!session) return;
@@ -283,7 +284,7 @@ export function Sepolia({
             )}
           </fieldset>
         )}
-        {status && <p role="status">{status}</p>}
+        {progress ?? (status && <p role="status">{status}</p>)}
         {notice}
         {error && <p role="alert">{error}</p>}
         {session && (

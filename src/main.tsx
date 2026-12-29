@@ -30,7 +30,7 @@ import {
   logReader,
 } from "./network";
 import {
-  connectWallet,
+  useWalletConnection,
   WalletButtons,
   type WalletName,
   type ConnectedWallet,
@@ -241,6 +241,7 @@ function App({
   categories?: boolean;
 }) {
   const [demo, setDemo] = useState(accounts[0]);
+  const { connectWallet, progress: connectionProgress } = useWalletConnection();
   const [connection, setConnection] = useState<ConnectedWallet | undefined>(
     deployment,
   );
@@ -695,7 +696,7 @@ function App({
           {error} <button onClick={() => fail("")}>Закрыть</button>
         </p>
       )}
-      {busy && <p role="status">Ждём подтверждения…</p>}
+      {connectionProgress ?? (busy && <p role="status">Ждём подтверждения…</p>)}
       {panel === "Новая казна" && (
         <div className="overlay">
           <form

@@ -64,6 +64,7 @@ try {
   page.on("pageerror", (e) => console.error(e.message));
   const users = { MetaMask: 0, Zerion: 1, "Rabby Wallet": 0 };
   const networks = new Map();
+  const permissions = new Set();
   const calls = [];
   // Запасной RPC в тестах также читает только из локального Anvil.
   const backupCalls = [];
@@ -100,8 +101,12 @@ try {
     const actor = users[name];
     const network = networks.get(name) ?? "0x1";
     calls.push({ name, method });
-    if (method === "eth_accounts" || method === "eth_requestAccounts")
+    if (method === "eth_requestAccounts") {
+      permissions.add(name);
       return [accounts[actor]];
+    }
+    if (method === "eth_accounts")
+      return permissions.has(name) ? [accounts[actor]] : [];
     if (method === "eth_chainId") return network;
     if (method === "wallet_switchEthereumChain") {
       assert.equal(params[0].chainId, "0xaa36a7");
@@ -130,10 +135,22 @@ try {
       info: { name, rdns, uuid: crypto.randomUUID() },
       provider: {
         isMetaMask: true,
-        request: (args) =>
-          window.stallReceipt && args.method === "eth_getTransactionReceipt"
-            ? new Promise(() => {})
-            : window.testRPC(name, args),
+        request: (args) => {
+          if (
+            window.stallReceipt &&
+            args.method === "eth_getTransactionReceipt"
+          )
+            return new Promise(() => {});
+          if (
+            window.stallRabby &&
+            name === "Rabby Wallet" &&
+            args.method === "eth_requestAccounts"
+          )
+            return new Promise((resolve) => {
+              window.finishRabby = resolve;
+            });
+          return window.testRPC(name, args);
+        },
         on() {},
         removeListener() {},
       },
@@ -266,8 +283,58 @@ try {
     ["Zerion"],
   );
   assert.equal(sent, 7);
+  // Зависшее окно Rabby не должно менять выбранный кошелёк после отмены.
+  await page.goto(url + "?deployment=new");
+  calls.length = 0;
+  permissions.delete("Rabby Wallet");
+  networks.delete("Rabby Wallet");
+  await page.evaluate(() => {
+    window.stallRabby = true;
+  });
+  await connect("Rabby Wallet");
+  await page
+    .getByText("Разрешите доступ к адресу в окне Rabby Wallet.")
+    .waitFor();
+  await button("Прекратить ожидание").click();
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /Ожидание остановлено/ })
+    .waitFor();
+  await connect("MetaMask");
+  await button("Развернуть фабрику").waitFor();
+  await page.evaluate((account) => window.finishRabby([account]), accounts[0]);
+  await page.getByText(/MetaMask ·/).waitFor();
+  assert.deepEqual(
+    calls.filter((c) => c.name === "Rabby Wallet").map((c) => c.method),
+    ["eth_accounts"],
+  );
+
+  // Проверка таймаута с виртуальным временем, без минутной паузы в CI.
+  await page.clock.install();
+  await page.goto(url + "?deployment=new");
+  await page.evaluate(() => {
+    window.stallRabby = true;
+  });
+  await connect("Rabby Wallet");
+  await page
+    .getByText("Разрешите доступ к адресу в окне Rabby Wallet.")
+    .waitFor();
+  await page.clock.fastForward(61000);
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /Rabby Wallet не ответил/ })
+    .waitFor();
+  assert(await button("Подключить Zerion").isEnabled());
+  // Разрешение уже выдано. Подключаемся без повторного вызова eth_requestAccounts.
+  permissions.add("Rabby Wallet");
+  calls.length = 0;
+  await connect("Rabby Wallet");
+  await button("Развернуть фабрику").waitFor();
+  assert(!calls.some((c) => c.method === "eth_requestAccounts"));
+  assert(calls.some((c) => c.method === "wallet_switchEthereumChain"));
+  assert.equal(sent, 7);
   console.log(
-    "Проверены выбор из трёх кошельков, смена сети, фабрика, порог, ссылка, пополнение, подпись и исполнение.",
+    "Проверены три кошелька, остановка ожидания Rabby, таймаут, повторный вход, смена сети, фабрика, подпись и исполнение.",
   );
 } catch (error) {
   console.error(
