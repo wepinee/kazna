@@ -136,6 +136,16 @@ try {
       provider: {
         isMetaMask: true,
         request: (args) => {
+          const fault = window.rabbyFault;
+          if (
+            fault &&
+            name === "Rabby Wallet" &&
+            args.method === fault.method
+          ) {
+            fault.calls++;
+            if (fault.calls <= fault.count)
+              return Promise.reject({ code: -32603, message: fault.message });
+          }
           if (
             window.stallReceipt &&
             args.method === "eth_getTransactionReceipt"
@@ -283,6 +293,64 @@ try {
     ["Zerion"],
   );
   assert.equal(sent, 7);
+  // Воспроизводим -32603 на разных шагах подключения, включая повторный вход.
+  const rabby = "Rabby Wallet";
+  async function simulateError(
+    method,
+    count,
+    message = "Internal JSON-RPC error",
+  ) {
+    await page.goto(url + "?deployment=new");
+    calls.length = 0;
+    await page.evaluate(
+      (fault) => {
+        window.rabbyFault = fault;
+      },
+      { method, count, message, calls: 0 },
+    );
+    await connect(rabby);
+  }
+  const attempts = () => page.evaluate(() => window.rabbyFault.calls);
+  for (const method of ["eth_accounts", "eth_chainId"]) {
+    await simulateError(method, 1);
+    await button("Развернуть фабрику").waitFor();
+    assert.equal(await attempts(), 3); // сбой, успешный повтор, итоговая проверка
+    assert(calls.every((c) => c.name === rabby));
+    assert(!calls.some((c) => c.method === "eth_requestAccounts"));
+    await simulateError(method, 3);
+    await page
+      .getByRole("alert")
+      .filter({ hasText: method + ", -32603" })
+      .waitFor();
+    assert.equal(await attempts(), 2);
+    assert(await button("Подключить Rabby Wallet").isEnabled());
+  }
+  await simulateError("eth_accounts", 1, "Site blocked");
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /блокировке/ })
+    .waitFor();
+  assert.equal(await attempts(), 1);
+  assert.deepEqual(calls, []);
+  await simulateError("eth_accounts", 1, "User rejected the request");
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /Запрос отклонён/ })
+    .waitFor();
+  assert.equal(await attempts(), 1);
+  assert.deepEqual(calls, []);
+  permissions.delete(rabby);
+  networks.delete(rabby);
+  for (const method of ["eth_requestAccounts", "wallet_switchEthereumChain"]) {
+    await simulateError(method, 1);
+    await page
+      .getByRole("alert")
+      .filter({ hasText: method + ", -32603" })
+      .waitFor();
+    assert.equal(await attempts(), 1);
+    assert(!networks.has(rabby));
+  }
+  assert.equal(sent, 7);
   // Зависшее окно Rabby не должно менять выбранный кошелёк после отмены.
   await page.goto(url + "?deployment=new");
   calls.length = 0;
@@ -334,7 +402,7 @@ try {
   assert(calls.some((c) => c.method === "wallet_switchEthereumChain"));
   assert.equal(sent, 7);
   console.log(
-    "Проверены три кошелька, остановка ожидания Rabby, таймаут, повторный вход, смена сети, фабрика, подпись и исполнение.",
+    "Проверены три кошелька, ошибка -32603 в Rabby, отмена, таймаут, повторный вход, смена сети, фабрика, подпись и исполнение.",
   );
 } catch (error) {
   console.error(

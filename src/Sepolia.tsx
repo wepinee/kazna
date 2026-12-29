@@ -14,6 +14,7 @@ import { sepolia } from "viem/chains";
 import { factory, creationCode, runtimeHash } from "./abi";
 import { createRpc, type Rpc } from "./network";
 import {
+  connectionRequest,
   useWalletConnection,
   WalletButtons,
   type WalletName,
@@ -105,7 +106,11 @@ export function Sepolia({
     if (!code || keccak256(code) !== runtimeHash)
       throw Error("Код контракта не совпадает с TreasuryFactory этой версии.");
     wait(`Проверяем сеть в ${s.name}…`);
-    if ((await rpc.getChainId()) !== sepolia.id)
+    if (
+      (await connectionRequest(s.name, "eth_chainId", () =>
+        rpc.getChainId(),
+      )) !== sepolia.id
+    )
       throw Error("Выберите Ethereum Sepolia.");
     remember(tx);
     open({ ...s, address, fromBlock, hash: tx });

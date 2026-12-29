@@ -3,6 +3,7 @@ import {
   createWalletClient,
   custom,
   getAddress,
+  InternalRpcError,
   ResourceUnavailableRpcError,
   UnauthorizedProviderError,
   type EIP1193Provider,
@@ -73,10 +74,74 @@ function findProvider(name: WalletName) {
   );
 }
 
+const stages = {
+  eth_accounts: "проверить доступ к адресу",
+  eth_requestAccounts: "получить разрешение на подключение",
+  eth_chainId: "определить сеть",
+  wallet_switchEthereumChain: "переключить сеть на Ethereum Sepolia",
+};
+type ConnectionMethod = keyof typeof stages;
+
+// Повторяем только чтение в том же расширении. Ответы с отказом или
+// предупреждением не должны приводить к новому запросу.
+export async function connectionRequest<T>(
+  name: WalletName,
+  method: ConnectionMethod,
+  operation: () => Promise<T>,
+  interrupted?: Promise<never>,
+): Promise<T> {
+  const guard = <R,>(task: Promise<R>) =>
+    interrupted ? Promise.race([task, interrupted]) : task;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await guard(operation());
+    } catch (e) {
+      if (name !== "Rabby Wallet" || !(e instanceof InternalRpcError)) throw e;
+      // Не выводим сырые данные расширения. В них могут быть адреса и параметры RPC.
+      const cause = e.cause as {
+        message?: string;
+        data?: { originalError?: { code?: number } };
+      };
+      const nested = cause?.data?.originalError?.code;
+      const message = cause?.message ?? "";
+      const stage = `${name} не смог ${stages[method]} (${method}, ${e.code}).`;
+      if (/phish|malicious|blocked|scam|фишинг|заблокир/i.test(message))
+        throw Error(
+          `${stage} Кошелёк сообщил о блокировке. Закройте окно и не подтверждайте запрос.`,
+        );
+      if (nested === 4001 || /reject|denied|отклон/i.test(message))
+        throw Error("Запрос отклонён в кошельке.");
+      if (nested === -32002 || /pending|already processing/i.test(message))
+        throw Error(
+          `${stage} В Rabby уже есть незавершённый запрос. Закройте его окно.`,
+        );
+      if (
+        attempt === 0 &&
+        cause?.data == null &&
+        (!message ||
+          /^(?:internal(?: json-rpc| rpc)? error|an internal error was received)\.?$/i.test(
+            message.trim(),
+          )) &&
+        (method === "eth_accounts" || method === "eth_chainId")
+      ) {
+        await guard(
+          new Promise<void>((resolve) => window.setTimeout(resolve, 400)),
+        );
+        continue;
+      }
+      const hint =
+        method === "wallet_switchEthereumChain"
+          ? "Проверьте, доступна ли тестовая сеть Ethereum Sepolia в Rabby."
+          : "Проверьте, разблокирован ли Rabby и нет ли в нём незавершённого запроса.";
+      throw Error(`${stage} ${hint}`);
+    }
+  }
+}
+
 type Step = <T>(
+  method: ConnectionMethod,
   label: string,
   operation: () => Promise<T>,
-  interactive?: boolean,
 ) => Promise<T>;
 
 async function connectWallet(name: WalletName, step: Step) {
@@ -86,9 +151,11 @@ async function connectWallet(name: WalletName, step: Step) {
     transport: custom(provider, { retryCount: 0 }),
   });
   const network = () =>
-    step(`Проверяем сеть в ${name}…`, () => wallet.getChainId());
+    step("eth_chainId", `Проверяем сеть в ${name}…`, () => wallet.getChainId());
   const addresses = () =>
-    step(`Проверяем доступ к адресу в ${name}…`, () => wallet.getAddresses());
+    step("eth_accounts", `Проверяем доступ к адресу в ${name}…`, () =>
+      wallet.getAddresses(),
+    );
   if (!online && (await network()) !== chain.id)
     throw Error(`Выберите локальную сеть Anvil 31337 в ${name}.`);
   // Если Rabby уже разрешил сайту читать адрес, повторный запрос не нужен.
@@ -102,18 +169,18 @@ async function connectWallet(name: WalletName, step: Step) {
   }
   if (!allowed) {
     const [requested] = await step(
+      "eth_requestAccounts",
       `Разрешите доступ к адресу в окне ${name}.`,
       () => wallet.requestAddresses(),
-      true,
     );
     if (!requested)
       throw Error(`Кошелёк не предоставил адрес. Выберите аккаунт в ${name}.`);
   }
   if (online && (await network()) !== chain.id)
     await step(
+      "wallet_switchEthereumChain",
       `Подтвердите переход в Ethereum Sepolia в ${name}.`,
       () => wallet.switchChain({ id: chain.id }),
-      true,
     );
   // Во время подтверждения пользователь мог сменить сеть или аккаунт.
   if ((await network()) !== chain.id)
@@ -132,7 +199,10 @@ export function useWalletConnection() {
   async function connect(name: WalletName) {
     // У расширения нет команды отмены окна. Ограничиваем каждый шаг отдельно,
     // чтобы поздний ответ не запустил переключение сети или смену аккаунта.
-    const step: Step = async (label, operation, interactive = false) => {
+    const step: Step = async (method, label, operation) => {
+      const interactive =
+        method === "eth_requestAccounts" ||
+        method === "wallet_switchEthereumChain";
       let timer: number | undefined;
       const hint = `Закройте окно ${name}, если оно открыто, и повторите подключение.`;
       const interrupted = new Promise<never>((_, reject) => {
@@ -146,7 +216,7 @@ export function useWalletConnection() {
         );
       });
       try {
-        return await Promise.race([operation(), interrupted]);
+        return await connectionRequest(name, method, operation, interrupted);
       } finally {
         window.clearTimeout(timer);
       }
