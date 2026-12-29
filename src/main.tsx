@@ -672,6 +672,12 @@ function App({
           </>
         )}
       </header>
+      {deployment?.backup && (
+        <p role="status">
+          Читаем Sepolia через PublicNode. Подпись и отправка остаются в{" "}
+          {deployment.name}.
+        </p>
+      )}
       {deployment && <DeploymentInfo deployment={deployment} />}
       {tx && (
         <p>

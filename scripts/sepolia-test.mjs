@@ -65,6 +65,34 @@ try {
   const users = { MetaMask: 0, Zerion: 1, "Rabby Wallet": 0 };
   const networks = new Map();
   const calls = [];
+  // Запасной RPC в тестах также читает только из локального Anvil.
+  const backupCalls = [];
+  await page.route(
+    "https://ethereum-sepolia-rpc.publicnode.com/**",
+    async (route) => {
+      const body = route.request().postDataJSON();
+      const results = await Promise.all(
+        [body].flat().map(async ({ method, params, id }) => {
+          backupCalls.push(method);
+          assert(
+            [
+              "eth_getTransactionReceipt",
+              "eth_getCode",
+              "eth_blockNumber",
+              "eth_getLogs",
+              "eth_call",
+              "eth_getBalance",
+            ].includes(method),
+          );
+          return { id, jsonrpc: "2.0", result: await request(method, params) };
+        }),
+      );
+      await route.fulfill({
+        json: Array.isArray(body) ? results : results[0],
+        headers: { "access-control-allow-origin": "*" },
+      });
+    },
+  );
   let sent = 0;
   let noFunds = true;
   let invalidCode = false;
@@ -102,7 +130,10 @@ try {
       info: { name, rdns, uuid: crypto.randomUUID() },
       provider: {
         isMetaMask: true,
-        request: (args) => window.testRPC(name, args),
+        request: (args) =>
+          window.stallReceipt && args.method === "eth_getTransactionReceipt"
+            ? new Promise(() => {})
+            : window.testRPC(name, args),
         on() {},
         removeListener() {},
       },
@@ -201,6 +232,40 @@ try {
   await page.getByRole("heading", { name: "0.004 ETH", exact: true }).waitFor();
   assert.equal(sent, 6);
   checkCalls("Rabby Wallet");
+  assert.deepEqual(backupCalls, []);
+
+  // Для общей фабрики старая квитанция не нужна. Неверный код по-прежнему блокирует вход.
+  invalidCode = true;
+  await page.goto(url);
+  await connect("Zerion");
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /Код контракта/ })
+    .waitFor();
+  assert(!calls.some((c) => c.method === "eth_getTransactionReceipt"));
+  assert.deepEqual(backupCalls, []);
+  invalidCode = false;
+  calls.length = 0;
+
+  // Подвисший запрос квитанции у сторонней фабрики не должен блокировать вход.
+  await page.goto(shared);
+  await page.evaluate(() => {
+    window.stallReceipt = true;
+  });
+  await connect("Zerion");
+  await page.getByText(/Читаем Sepolia через PublicNode/).waitFor();
+  await page.getByRole("heading", { name: "0.004 ETH", exact: true }).waitFor();
+  await button("Пополнить").click();
+  await page.getByLabel("Сумма в ETH").fill("0.001");
+  await confirm();
+  await page.getByRole("heading", { name: "0.005 ETH", exact: true }).waitFor();
+  assert(backupCalls.includes("eth_getTransactionReceipt"));
+  assert(backupCalls.includes("eth_getLogs"));
+  assert.deepEqual(
+    calls.filter((c) => c.method === "eth_sendTransaction").map((c) => c.name),
+    ["Zerion"],
+  );
+  assert.equal(sent, 7);
   console.log(
     "Проверены выбор из трёх кошельков, смена сети, фабрика, порог, ссылка, пополнение, подпись и исполнение.",
   );

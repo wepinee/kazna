@@ -1,4 +1,11 @@
-import { createPublicClient, custom, http, type EIP1193Provider } from "viem";
+import {
+  createPublicClient,
+  custom,
+  http,
+  type EIP1193Provider,
+  type EIP1193Parameters,
+  type PublicRpcSchema,
+} from "viem";
 import { foundry, sepolia } from "viem/chains";
 
 export const online = import.meta.env.MODE === "sepolia";
@@ -10,11 +17,76 @@ export const localTransport = http("http://127.0.0.1:" + rpcPort, {
   retryCount: 0,
 });
 
-// Клиент Sepolia привязан к провайдеру выбранной сессии даже при смене window.ethereum.
-export function createRpc(provider?: EIP1193Provider) {
+const readMethods = new Set([
+  "eth_getCode",
+  "eth_blockNumber",
+  "eth_getBalance",
+  "eth_call",
+  "eth_getLogs",
+  "eth_getBlockByHash",
+  "eth_getBlockByNumber",
+  "eth_getTransactionByHash",
+  "eth_getTransactionReceipt",
+]);
+
+// Ограничение касается только чтения. Пользователь может подтверждать операции
+// в кошельке сколько угодно, запрос на отправку никогда не повторяется здесь.
+function sepoliaReads(provider: EIP1193Provider, onBackup?: () => void) {
+  const backup = http("https://ethereum-sepolia-rpc.publicnode.com", {
+    retryCount: 0,
+    timeout: 9000,
+    batch: { batchSize: 12, wait: 10 },
+  })({ chain: sepolia });
+  let useBackup = false;
+  return custom(
+    {
+      async request(args: EIP1193Parameters<PublicRpcSchema>) {
+        // Проверяем сеть именно у выбранного кошелька, даже при работе через PublicNode.
+        const canSwitch = readMethods.has(args.method);
+        if (!canSwitch && args.method !== "eth_chainId")
+          throw Error("Метод недоступен для чтения.");
+        if (!useBackup || !canSwitch) {
+          let timer: number | undefined;
+          try {
+            const value = await Promise.race([
+              provider.request(args),
+              new Promise<never>((_, reject) => {
+                timer = window.setTimeout(
+                  () =>
+                    reject(Error("Кошелёк не ответил на запрос к Sepolia.")),
+                  4500,
+                );
+              }),
+            ]);
+            if (args.method !== "eth_getCode" || (value && value !== "0x"))
+              return value;
+          } catch (e) {
+            const code = (e as { code?: number } | null)?.code;
+            if (
+              !canSwitch ||
+              code === 4001 ||
+              code === 4100 ||
+              code === 4900 ||
+              code === 4901
+            )
+              throw e;
+          } finally {
+            window.clearTimeout(timer);
+          }
+          useBackup = true;
+          onBackup?.();
+        }
+        return backup.request(args);
+      },
+    },
+    { retryCount: 0 },
+  );
+}
+
+export function createRpc(provider?: EIP1193Provider, onBackup?: () => void) {
   if (online && !provider) throw Error("Сначала подключите кошелёк.");
   const transport = provider
-    ? custom(provider, { retryCount: 0 })
+    ? sepoliaReads(provider, onBackup)
     : localTransport;
   return createPublicClient({ chain, transport });
 }
