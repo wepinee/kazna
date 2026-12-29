@@ -2,17 +2,21 @@ import { useState, useEffect, type ReactNode } from "react";
 import {
   type Address,
   type Hash,
-  type EIP1193Provider,
   createWalletClient,
   custom,
   formatEther,
-  getAddress,
   isHash,
   keccak256,
 } from "viem";
 import { sepolia } from "viem/chains";
 import { factory, creationCode, runtimeHash } from "./abi";
-import { getProvider, rpc } from "./network";
+import { createRpc, type Rpc } from "./network";
+import {
+  connectWallet,
+  WalletButtons,
+  type WalletName,
+  type ConnectedWallet,
+} from "./Wallets";
 
 const preset =
   import.meta.env.VITE_SEPOLIA_DEPLOYMENT ||
@@ -21,7 +25,7 @@ const requested = new URLSearchParams(location.search).get("deployment");
 const setup = requested === "new";
 const selected = setup ? "" : requested || preset;
 const explorer = "https://sepolia.etherscan.io/";
-type Session = { provider: EIP1193Provider; account: Address };
+type Session = ConnectedWallet & { rpc: Rpc };
 export type Deployment = Session & {
   address: Address;
   fromBlock: bigint;
@@ -62,6 +66,7 @@ export function Sepolia({
   }, [session]);
 
   async function checkDeployment(s: Session, tx: string) {
+    const { rpc } = s;
     if (!isHash(tx))
       throw Error(
         "Введите хеш транзакции развёртывания фабрики (0x и 64 символа).",
@@ -86,14 +91,14 @@ export function Sepolia({
 
   async function run(action: () => Promise<void>) {
     fail("");
-    wait("Ожидаем MetaMask…");
+    wait("Ожидаем подтверждения в кошельке…");
     try {
       await action();
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       fail(
         /rejected|denied|отклон/i.test(message)
-          ? "Запрос отклонён в MetaMask."
+          ? "Запрос отклонён в кошельке."
           : /insufficient funds/i.test(message)
             ? "Недостаточно Sepolia ETH для комиссии."
             : /timed out/i.test(message)
@@ -105,25 +110,12 @@ export function Sepolia({
     }
   }
 
-  async function connect() {
-    const provider = getProvider();
-    if (!provider)
-      throw Error("Откройте сайт в браузере с расширением MetaMask.");
-    const wallet = createWalletClient({
-      chain: sepolia,
-      transport: custom(provider, { retryCount: 0 }),
-    });
-    await wallet.requestAddresses();
-    if ((await wallet.getChainId()) !== sepolia.id)
-      await wallet.switchChain({ id: sepolia.id });
-    if ((await wallet.getChainId()) !== sepolia.id)
-      throw Error("Выберите Ethereum Sepolia в MetaMask.");
-    const [active] = await wallet.getAddresses();
-    if (!active) throw Error("Выберите аккаунт в MetaMask.");
-    const s = { provider, account: getAddress(active) };
+  async function connect(name: WalletName) {
+    const connection = await connectWallet(name);
+    const s = { ...connection, rpc: createRpc(connection.provider) };
     setSession(s);
     if (hash) await checkDeployment(s, hash);
-    else setBalance(await rpc.getBalance({ address: s.account }));
+    else setBalance(await s.rpc.getBalance({ address: s.account }));
   }
 
   async function deploy(s: Session) {
@@ -133,8 +125,8 @@ export function Sepolia({
       transport: custom(s.provider, { retryCount: 0 }),
     });
     if ((await wallet.getChainId()) !== sepolia.id)
-      throw Error("Выберите Ethereum Sepolia в MetaMask.");
-    const funds = await rpc.getBalance({ address: s.account });
+      throw Error(`Выберите Ethereum Sepolia в ${s.name}.`);
+    const funds = await s.rpc.getBalance({ address: s.account });
     setBalance(funds);
     if (funds === 0n)
       throw Error(
@@ -165,20 +157,20 @@ export function Sepolia({
         {!session ? (
           <>
             <p>
-              Используйте тестовый аккаунт MetaMask. Подключение откроет доступ
-              к адресу и предложит выбрать сеть Sepolia.
+              Выберите установленный кошелёк. Разрешите доступ к учебному
+              аккаунту и подтвердите переход в Ethereum Sepolia.
             </p>
-            <button
-              className="primary"
-              disabled={!!status}
-              onClick={() => run(connect)}
-            >
-              Подключить MetaMask
-            </button>
+            <WalletButtons
+              busy={!!status}
+              connect={(name) => run(() => connect(name))}
+            />
           </>
         ) : (
           <fieldset disabled={!!status}>
-            <code>{session.account}</code>
+            <p>
+              {session.name} · <code>{session.account}</code>
+            </p>
+            <button onClick={() => location.reload()}>Сменить кошелёк</button>
             {balance !== undefined && (
               <p>Баланс кошелька — {formatEther(balance)} Sepolia ETH</p>
             )}

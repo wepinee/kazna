@@ -13,7 +13,7 @@ try {
   await page.goto("http://127.0.0.1:5173/");
   const button = (name) => page.getByRole("button", { name, exact: true });
   const actor = page.getByLabel("Участник");
-  const connect = button("MetaMask");
+  const connect = button("Подключить MetaMask");
   const alert = page.getByRole("alert");
   await button("Пополнить").waitFor();
   const { accounts } = await (
@@ -23,7 +23,7 @@ try {
   const balance = page.locator("h1");
   const start = parseEther((await balance.innerText()).split(" ")[0]);
   await connect.click();
-  await alert.filter({ hasText: /установите MetaMask/ }).waitFor();
+  await alert.filter({ hasText: /Не удалось найти MetaMask/ }).waitFor();
 
   // Провайдер появляется после загрузки страницы.
   await page.evaluate((account) => {
@@ -39,6 +39,7 @@ try {
     };
     const state = window.testWallet;
     window.ethereum = {
+      isMetaMask: true,
       on(event, fn) {
         if (!listeners.has(event)) listeners.set(event, new Set());
         listeners.get(event).add(fn);
@@ -48,6 +49,7 @@ try {
       },
       async request({ method, params }) {
         if (method === "eth_chainId") return state.chain;
+        if (method === "eth_accounts") return [account];
         if (method === "eth_requestAccounts") {
           state.requests++;
           if (state.mode === "switch") state.chain = "0x1";
@@ -70,6 +72,11 @@ try {
       },
     };
   }, accounts[1]);
+  // Отсутствующий кошелёк не должен открывать MetaMask.
+  await button("Подключить Zerion").click();
+  await alert.filter({ hasText: /Не удалось найти Zerion/ }).waitFor();
+  await button("Подключить Rabby Wallet").click();
+  await alert.filter({ hasText: /Не удалось найти Rabby Wallet/ }).waitFor();
   const configure = (mode) =>
     page.evaluate((mode) => {
       window.testWallet.chain = "0x7a69";
@@ -121,6 +128,23 @@ try {
     await alert.filter({ hasText: /Выбран Демо 1/ }).waitFor();
     assert.equal(await actor.inputValue(), initial);
     assert.equal(await page.locator("form").count(), 0);
+  }
+  await page.evaluate(() => {
+    const injected = window.ethereum;
+    window.zerionWallet = { ...injected, isZerion: true };
+    window.ethereum = {
+      providers: [window.zerionWallet, { ...injected, isRabby: true }],
+    };
+  });
+  await connect.click();
+  await alert.filter({ hasText: /Не удалось найти MetaMask/ }).waitFor();
+  for (const name of ["Zerion", "Rabby Wallet"]) {
+    await button("Подключить " + name).click();
+    await actor
+      .locator("option:checked")
+      .filter({ hasText: name })
+      .waitFor({ state: "attached" });
+    await actor.selectOption(initial);
   }
   console.log(
     "Проверены подключение, отказ, смена сети, пополнение и сброс кошелька",

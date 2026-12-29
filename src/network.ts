@@ -6,23 +6,19 @@ export const chain = online ? sepolia : foundry;
 export const preview = import.meta.env.VITE_PREVIEW === true;
 export const dashboard = import.meta.env.VITE_DASHBOARD === true;
 export const rpcPort = dashboard ? 8550 : preview ? 8546 : 8545;
-export const getProvider = () =>
-  (window as Window & { ethereum?: EIP1193Provider }).ethereum;
+export const localTransport = http("http://127.0.0.1:" + rpcPort, {
+  retryCount: 0,
+});
 
-// В публичной версии и чтение, и подпись идут через выбранную сеть кошелька.
-export const transport = online
-  ? custom(
-      {
-        request: (args: Parameters<EIP1193Provider["request"]>[0]) => {
-          const provider = getProvider();
-          if (!provider) throw Error("Откройте сайт в браузере с MetaMask.");
-          return provider.request(args);
-        },
-      },
-      { retryCount: 0 },
-    )
-  : http("http://127.0.0.1:" + rpcPort, { retryCount: 0 });
-export const rpc = createPublicClient({ chain, transport });
+// Клиент Sepolia привязан к провайдеру выбранной сессии даже при смене window.ethereum.
+export function createRpc(provider?: EIP1193Provider) {
+  if (online && !provider) throw Error("Сначала подключите кошелёк.");
+  const transport = provider
+    ? custom(provider, { retryCount: 0 })
+    : localTransport;
+  return createPublicClient({ chain, transport });
+}
+export type Rpc = ReturnType<typeof createRpc>;
 
 // Ограничиваем диапазон eth_getLogs. Повторно читаем последние блоки на случай реорганизации.
 export function logReader<T>(

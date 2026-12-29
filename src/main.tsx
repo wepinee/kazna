@@ -7,7 +7,6 @@ import Practice from "./Practice";
 import { Countdown, Notifications, VoteHistory, updateVotes } from "./Activity";
 import {
   type Address,
-  type EIP1193Provider,
   UserRejectedRequestError,
   parseEventLogs,
   createWalletClient,
@@ -24,18 +23,24 @@ import {
   dashboard,
   preview,
   rpcPort,
-  transport,
-  rpc,
+  localTransport,
+  createRpc,
+  type Rpc,
   online,
-  getProvider,
   logReader,
 } from "./network";
+import {
+  connectWallet,
+  WalletButtons,
+  type WalletName,
+  type ConnectedWallet,
+} from "./Wallets";
 import { Sepolia, DeploymentInfo, type Deployment } from "./Sepolia";
 import { abi, factory } from "./abi";
 import "./style.css";
 
 const daysByHash = new Map<Address, number>();
-async function blockDay(hash: Address) {
+async function blockDay(rpc: Rpc, hash: Address) {
   const cached = daysByHash.get(hash);
   if (cached !== undefined) return cached;
   const day = Number(
@@ -75,7 +80,7 @@ const categoryNames = [
   "Мероприятия",
   "Оборудование",
 ];
-const makeEvents = (address: Address) =>
+const makeEvents = (rpc: Rpc, address: Address) =>
   logReader((fromBlock, toBlock) =>
     rpc.getContractEvents({
       address,
@@ -86,6 +91,7 @@ const makeEvents = (address: Address) =>
     }),
   );
 async function load(
+  rpc: Rpc,
   address: Address,
   account: Address,
   categories: boolean,
@@ -150,7 +156,11 @@ async function load(
           if (e.eventName !== "Deposit" && payment?.kind !== 0) return [];
           const deposit = e.eventName === "Deposit" ? e.args.amount : 0n;
           return [
-            blockDay(e.blockHash).then((day) => ({ day, deposit, payment })),
+            blockDay(rpc, e.blockHash).then((day) => ({
+              day,
+              deposit,
+              payment,
+            })),
           ];
         }),
       )
@@ -230,10 +240,13 @@ function App({
   teamChanges?: boolean;
   categories?: boolean;
 }) {
-  const [account, setAccount] = useState(deployment?.account ?? accounts[0]),
-    [provider, setProvider] = useState<EIP1193Provider | undefined>(
-      deployment?.provider,
-    );
+  const [demo, setDemo] = useState(accounts[0]);
+  const [connection, setConnection] = useState<ConnectedWallet | undefined>(
+    deployment,
+  );
+  const account = connection?.account ?? demo;
+  const provider = connection?.provider;
+  const [rpc] = useState(() => deployment?.rpc ?? createRpc());
   const [vaults, setVaults] = useState<Address[]>([]),
     [index, select] = useState(0);
   const vault = vaults[index];
@@ -252,7 +265,7 @@ function App({
           strict: true,
         }),
       ),
-    [address],
+    [address, rpc],
   );
   const [data, setData] = useState<Snapshot>();
   const [now, setNow] = useState(seconds);
@@ -278,7 +291,7 @@ function App({
   const wallet = createWalletClient({
     chain,
     account,
-    transport: provider ? custom(provider) : transport,
+    transport: provider ? custom(provider, { retryCount: 0 }) : localTransport,
   });
   useEffect(() => {
     let live = true;
@@ -314,9 +327,10 @@ function App({
         }
         if (previous !== list[index]) {
           previous = list[index];
-          reader = makeEvents(previous);
+          reader = makeEvents(rpc, previous);
         }
         const result = await load(
+          rpc,
           list[index],
           account,
           categories,
@@ -334,7 +348,7 @@ function App({
         if (live)
           fail(
             online
-              ? "Не удалось обновить казну. Проверьте подключение MetaMask к Sepolia."
+              ? "Не удалось обновить казну. Проверьте подключение кошелька к Sepolia."
               : "Нет связи с казной. Проверьте Anvil и обновите страницу.",
           );
       } finally {
@@ -356,15 +370,16 @@ function App({
     analytics,
     deployment,
     launches,
+    rpc,
   ]);
   useEffect(() => {
     if (!provider || online) return;
     function reset() {
-      setProvider(undefined);
-      setAccount(accounts[0]);
+      setConnection(undefined);
+      setDemo(accounts[0]);
       show("");
       fail(
-        "Связь с кошельком сброшена. Выбран Демо 1. Подключите MetaMask заново.",
+        "Связь с кошельком сброшена. Выбран Демо 1. Подключите кошелёк заново.",
       );
     }
     provider.on("accountsChanged", reset);
@@ -396,25 +411,8 @@ function App({
       wait(false);
     }
   }
-  async function connect() {
-    const injected = getProvider();
-    if (!injected)
-      throw Error(
-        "Для подключения установите MetaMask или выберите участника демо.",
-      );
-    const w = createWalletClient({ chain, transport: custom(injected) });
-    async function checkChain() {
-      if ((await w.getChainId()) !== chain.id)
-        throw Error("Выберите локальную сеть Anvil 31337 в MetaMask.");
-    }
-    await checkChain();
-    const [selected] = await w.requestAddresses();
-    if (!selected)
-      throw Error("Кошелёк не предоставил адрес. Выберите аккаунт в MetaMask.");
-    // Сеть может измениться, пока в расширении открыто окно подтверждения.
-    await checkChain();
-    setAccount(getAddress(selected));
-    setProvider(injected);
+  async function connect(name: WalletName) {
+    setConnection(await connectWallet(name));
   }
   const t = getContract({ address: vault ?? zeroAddress, abi, client: wallet });
   async function confirmTx(hash: Promise<Address>) {
@@ -631,7 +629,12 @@ function App({
         {deployment ? (
           <>
             <small>Ethereum Sepolia · 11155111</small>
-            <span title={account}>MetaMask · {short(account)}</span>
+            <span title={account}>
+              {deployment.name} · {short(account)}
+            </span>
+            <button disabled={busy} onClick={() => location.reload()}>
+              Сменить кошелёк
+            </button>
           </>
         ) : (
           <>
@@ -641,13 +644,16 @@ function App({
               disabled={busy}
               value={provider ? "" : account}
               onChange={(e) => {
-                setProvider(undefined);
-                setAccount(e.target.value as Address);
+                setConnection(undefined);
+                setDemo(e.target.value as Address);
+                show("");
                 fail("");
               }}
             >
-              {provider && (
-                <option value="">MetaMask · {short(account)}</option>
+              {connection && (
+                <option value="">
+                  {connection.name} · {short(account)}
+                </option>
               )}
               {accounts.map((a, i) => (
                 <option key={a} value={a}>
@@ -658,9 +664,10 @@ function App({
             {preview ? (
               <small>Тестовая сеть · {rpcPort}</small>
             ) : (
-              <button disabled={busy} onClick={() => perform(connect)}>
-                MetaMask
-              </button>
+              <WalletButtons
+                busy={busy}
+                connect={(name) => perform(() => connect(name))}
+              />
             )}
           </>
         )}

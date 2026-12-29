@@ -62,18 +62,22 @@ try {
   page = await browser.newPage();
   page.setDefaultTimeout(16000);
   page.on("pageerror", (e) => console.error(e.message));
-  let actor = 0,
-    network = "0x1",
-    sent = 0;
+  const users = { MetaMask: 0, Zerion: 1, "Rabby Wallet": 0 };
+  const networks = new Map();
+  const calls = [];
+  let sent = 0;
   let noFunds = true;
   let invalidCode = false;
-  await page.exposeFunction("testRPC", async ({ method, params }) => {
+  await page.exposeFunction("testRPC", async (name, { method, params }) => {
+    const actor = users[name];
+    const network = networks.get(name) ?? "0x1";
+    calls.push({ name, method });
     if (method === "eth_accounts" || method === "eth_requestAccounts")
       return [accounts[actor]];
     if (method === "eth_chainId") return network;
     if (method === "wallet_switchEthereumChain") {
       assert.equal(params[0].chainId, "0xaa36a7");
-      network = params[0].chainId;
+      networks.set(name, params[0].chainId);
       return null;
     }
     assert.equal(network, "0xaa36a7");
@@ -90,13 +94,48 @@ try {
     return request(method, params);
   });
   await page.addInitScript(() => {
-    window.ethereum = { request: window.testRPC, on() {}, removeListener() {} };
+    const wallets = [
+      ["MetaMask", "io.metamask"],
+      ["Zerion", "io.zerion.wallet"],
+      ["Rabby Wallet", "io.rabby"],
+    ].map(([name, rdns]) => ({
+      info: { name, rdns, uuid: crypto.randomUUID() },
+      provider: {
+        isMetaMask: true,
+        request: (args) => window.testRPC(name, args),
+        on() {},
+        removeListener() {},
+      },
+    }));
+    // Провайдер по умолчанию отличается от выбранного вторым участником.
+    window.ethereum = wallets[0].provider;
+    window.addEventListener("eip6963:requestProvider", () => {
+      for (const detail of wallets) {
+        window.dispatchEvent(
+          new CustomEvent("eip6963:announceProvider", { detail }),
+        );
+      }
+    });
   });
   const button = (name) => page.getByRole("button", { name, exact: true });
-  const connect = () => button("Подключить MetaMask").click();
+  const connect = (name) => button("Подключить " + name).click();
+  function checkCalls(name) {
+    assert.deepEqual([...new Set(calls.map((c) => c.name))], [name]);
+    for (const method of [
+      "eth_requestAccounts",
+      "wallet_switchEthereumChain",
+      "eth_getLogs",
+      "eth_sendTransaction",
+    ])
+      assert(
+        calls.some((c) => c.method === method),
+        name + " · " + method,
+      );
+    calls.length = 0;
+  }
   const confirm = () => button("Подтвердить").click();
   await page.goto(url + "?deployment=new");
-  await connect();
+  await connect("MetaMask");
   await button("Развернуть фабрику").click();
   await page
     .getByRole("alert")
@@ -130,24 +169,40 @@ try {
   await page.getByLabel("Сумма в ETH").fill("0.001");
   await confirm();
   await button("Отозвать").waitFor();
-  actor = 1;
+  await button("Сменить кошелёк").click();
+  await button("Подключить Zerion").waitFor();
+  assert.equal(page.url(), shared);
+  checkCalls("MetaMask");
   await page.evaluate(() => localStorage.clear());
   invalidCode = true;
   await request("anvil_mine", ["0x810"]);
-  await page.reload();
-  await connect();
+  await connect("Zerion");
   await page
     .getByRole("alert")
     .filter({ hasText: /Код контракта/ })
     .waitFor();
   invalidCode = false;
   await button("Открыть фабрику").click();
+  await page
+    .locator("header")
+    .getByText(/Zerion ·/)
+    .waitFor();
   await button("Подписать").click();
+  await button("Исполнить").click({ trial: true });
+  await button("Сменить кошелёк").click();
+  await button("Подключить Rabby Wallet").waitFor();
+  checkCalls("Zerion");
+  await connect("Rabby Wallet");
+  await page
+    .locator("header")
+    .getByText(/Rabby Wallet ·/)
+    .waitFor();
   await button("Исполнить").click();
   await page.getByRole("heading", { name: "0.004 ETH", exact: true }).waitFor();
   assert.equal(sent, 6);
+  checkCalls("Rabby Wallet");
   console.log(
-    "Проверены смена сети, фабрика, создание казны, порог, ссылка, пополнение, два владельца и исполнение.",
+    "Проверены выбор из трёх кошельков, смена сети, фабрика, порог, ссылка, пополнение, подпись и исполнение.",
   );
 } catch (error) {
   console.error(

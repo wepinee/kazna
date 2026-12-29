@@ -977,6 +977,24 @@ details.notices {
 .start h2 {
   margin-top: 30px;
 }
+.wallets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.start .wallets button {
+  flex: 1 1 135px;
+  color: #4838ae;
+  border-color: #c9c4ec;
+}
+.start .wallets button:hover,
+.start .wallets button:focus-visible {
+  background: #f3f1ff;
+  border-color: #5645d8;
+}
+.start code {
+  overflow-wrap: anywhere;
+}
 .deployment {
   overflow-wrap: anywhere;
   margin: 16px 0;
